@@ -538,7 +538,8 @@
           h('button', { onclick: guard(fetchFromGoogle) }, 'Lire depuis Google Sheets')),
         h('div', { style: 'margin-top:12px' }, status)),
       h('div', { class: 'card' }, h('h2', null, '2. Analyser les changements'),
-        h('div', { class: 'actions' }, h('button', { class: 'primary', onclick: guard(async () => { app.importPlan = Importer.plan({ list: src.list, reliq: src.reliq, calendars: Object.values(src.calendars) }, app.store.state(), app.today); render(); }) }, 'Analyser')),
+        h('div', { class: 'actions' }, h('button', { class: 'primary', onclick: guard(async () => { if (!src.list) await fetchFromGoogle(); // rien de chargé : lecture directe depuis les feuilles
+            app.importPlan = Importer.plan({ list: app.importSources.list, reliq: app.importSources.reliq, calendars: Object.values(app.importSources.calendars) }, app.store.state(), app.today); render(); }) }, 'Analyser')),
         rep),
       app.importPlan && app.importPlan.changes ? h('div', { class: 'card' }, h('h2', null, '3. Appliquer'),
         h('p', null, app.importPlan.changes + ' changement(s) seront ajoutés au journal. Rien n\'est supprimé : tout reste annulable par une correction.'),
