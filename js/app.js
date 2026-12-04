@@ -1,0 +1,790 @@
+(function () {
+  'use strict';
+  const { Store, MemoryPersistence } = window.Store;
+
+  const TYPES = Projection.TYPES;
+  const app = {
+    store: null, today: Dates.today(), importSources: { calendars: {} }, importPlan: null, sim: null,
+    auth: null, vault: null, backend: null, syncing: false, filter: '', q: '', calMode: 'month', themeDraft: null
+  };
+
+  // ---------- utilitaires ----------
+  function h(tag, attrs) {
+    const el = document.createElement(tag);
+    for (const k in (attrs || {})) {
+      const v = attrs[k];
+      if (v == null || v === false) continue;
+      if (k === 'class') el.className = v;
+      else if (k.slice(0, 2) === 'on') el.addEventListener(k.slice(2).toLowerCase(), v);
+      else if (k === 'value') el.value = v;
+      else if (k === 'checked') el.checked = !!v;
+      else el.setAttribute(k, v === true ? '' : v);
+    }
+    const add = kid => {
+      if (kid == null || kid === false) return;
+      if (Array.isArray(kid)) kid.forEach(add);
+      else el.appendChild(kid instanceof Node ? kid : document.createTextNode(String(kid)));
+    };
+    for (let i = 2; i < arguments.length; i++) add(arguments[i]);
+    return el;
+  }
+  // Fragments SVG internes (nombres et libellés fixes uniquement, jamais de saisie utilisateur)
+  function raw(html, cls) { const d = document.createElement('div'); if (cls) d.className = cls; d.innerHTML = html; return d; }
+  const fmt = n => (n == null ? '' : String(Math.round(n * 100) / 100).replace('.', ','));
+  const signed = n => (n > 0 ? '+' : '') + fmt(n);
+  const byMat = (a, b) => a.matricule - b.matricule;
+  const todayIso = () => Dates.iso(app.today);
+  const initials = name => String(name).trim().split(/\s+/).slice(0, 2).map(w => w[0] || '').join('').toUpperCase();
+  const MONTHS = ['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre'];
+  const MON3 = ['jan', 'fév', 'mar', 'avr', 'mai', 'juin', 'juil', 'août', 'sep', 'oct', 'nov', 'déc'];
+  const WD = ['D', 'L', 'M', 'M', 'J', 'V', 'S'];
+
+  function toast(text, bad) {
+    const t = h('div', { class: 'toast' + (bad ? ' bad' : '') }, text);
+    document.getElementById('toasts').appendChild(t);
+    setTimeout(() => t.remove(), bad ? 7000 : 3500);
+  }
+  function guard(fn) {
+    return async (...a) => { try { await fn(...a); } catch (e) { console.warn(e); toast(e.message || String(e), true); } };
+  }
+  const field = (label, input) => h('div', null, h('label', null, label), input);
+  function table(heads, rows) {
+    return h('table', null,
+      h('thead', null, h('tr', null, heads.map(x => h('th', { class: x.n ? 'n' : '' }, x.t || x)))),
+      h('tbody', null, rows));
+  }
+  function seg(options, value, onPick, label) {
+    return h('div', { class: 'seg', role: 'group', 'aria-label': label || '' },
+      options.map(([k, l]) => h('button', { type: 'button', 'aria-pressed': String(k === value), onclick: () => onPick(k) }, l)));
+  }
+  function bySwitch(label, checked, onChange) {
+    const i = h('input', { type: 'checkbox', checked, onchange: e => onChange(e.target.checked) });
+    return h('label', { class: 'switch' }, i, label);
+  }
+
+  // ---------- icônes ----------
+  const ICONS = {
+    home: '<path d="M3 11l9-8 9 8v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>',
+    users: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c0-3.6 2.9-6 6.5-6s6.5 2.4 6.5 6"/><circle cx="17.5" cy="9" r="2.5"/><path d="M17 14.2c2.6.2 4.5 2 4.5 4.8"/>',
+    calendar: '<rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4M16 3v4"/>',
+    import: '<path d="M12 16V4M7 9l5-5 5 5"/><path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/>',
+    rules: '<path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/>',
+    journal: '<path d="M8 6h12M8 12h12M8 18h12"/><circle cx="4" cy="6" r="1"/><circle cx="4" cy="12" r="1"/><circle cx="4" cy="18" r="1"/>',
+    settings: '<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/>'
+  };
+  const icon = n => '<svg viewBox="0 0 24 24" aria-hidden="true">' + ICONS[n] + '</svg>';
+
+  // ---------- routage ----------
+  const NAV = [['home', 'Accueil', 'home'], ['employees', 'Salariés', 'users'], ['calendar', 'Calendrier', 'calendar'], ['import', 'Import initial', 'import'], ['rules', 'Règles & fériés', 'rules'], ['journal', 'Journal', 'journal'], ['settings', 'Paramètres', 'settings']];
+  function route() {
+    const m = (location.hash || '#/home').replace(/^#\//, '').split('/');
+    const name = m[0] === 'sync' ? 'settings' : (m[0] || 'home');
+    return { name, param: m[1] ? decodeURIComponent(m[1]) : null };
+  }
+  function go(path) { location.hash = '#/' + path; }
+
+  function fillNav(el, active, unread) {
+    el.innerHTML = '';
+    for (const [k, label, ic] of NAV) {
+      const on = active === k || (k === 'employees' && active === 'employee');
+      const a = h('a', { href: '#/' + k, class: 'nav-a' + (on ? ' on' : ''), 'data-label': label, 'aria-label': label, title: label, 'aria-current': on ? 'page' : null });
+      a.innerHTML = icon(ic) + (k === 'settings' && unread ? '<span class="badge">' + unread + '</span>' : '');
+      el.appendChild(a);
+    }
+  }
+
+  function render() {
+    const r = route();
+    // Un thème en cours d'essai ne doit pas déborder hors de l'écran Paramètres
+    if (r.name !== 'settings' && app.themeDraft) { Theme.apply(savedTheme()); app.themeDraft = null; }
+    const unread = app.store.meta.notifications.filter(n => !n.read).length;
+    fillNav(document.getElementById('nav'), r.name, unread);
+    fillNav(document.getElementById('dock'), r.name, unread);
+    document.getElementById('bellDot').hidden = !unread;
+    const first = (app.store.meta.author || '').trim().split(/\s+/)[0];
+    document.getElementById('hello').textContent = 'Bonjour' + (first ? ', ' + first : '');
+    document.getElementById('helloSub').textContent = 'Suivi des congés et absences · ' + new Intl.DateTimeFormat('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }).format(new Date());
+    const ss = document.getElementById('syncState');
+    ss.className = 'sync-state' + (app.vault ? ' on' : '');
+    ss.title = app.vault ? 'Drive connecté' + (app.store.meta.lastSync ? ' · ' + app.store.meta.lastSync.slice(0, 16).replace('T', ' ') : '') : 'Données locales uniquement';
+
+    const main = document.getElementById('main');
+    const views = { home: viewHome, employees: viewEmployees, employee: viewEmployee, calendar: viewCalendar, import: viewImport, rules: viewRules, journal: viewJournal, settings: viewSettings };
+    let node;
+    try { node = (views[r.name] || viewHome)(r.param); }
+    catch (e) { console.error(e); node = h('div', { class: 'card' }, h('div', { class: 'alert bad' }, 'Erreur d\'affichage : ' + e.message)); }
+    const keep = document.activeElement && document.activeElement.id;
+    main.innerHTML = '';
+    main.appendChild(node);
+    if (keep && keep !== 'search') { const el = document.getElementById(keep); if (el) el.focus(); }
+  }
+
+  // ---------- données dérivées ----------
+  function employeesInfo() {
+    const st = app.store.state();
+    return Array.from(st.employees.values()).sort(byMat).map(e => {
+      const yr = Projection.yearRows(st, e.id, app.today);
+      const hire = e.hire ? Dates.parse(e.hire) : null;
+      return { e, yr, cur: yr.current, active: !(hire && hire > app.today) && !(e.exit && e.exit < todayIso()) };
+    });
+  }
+  function cpByMonth(st, year) {
+    const arr = new Array(12).fill(0);
+    for (const a of st.absences.values()) {
+      if (!Projection.isValid(a) || !TYPES[a.type] || !TYPES[a.type].deducts) continue;
+      const half = new Set(a.half || []);
+      for (const d of a.dates) if (d.slice(0, 4) === String(year)) arr[+d.slice(5, 7) - 1] += half.has(d) ? 0.5 : 1;
+    }
+    return arr.map(Dates.round2);
+  }
+  function absentByDate(st) {
+    const m = new Map();
+    for (const a of st.absences.values()) {
+      if (!Projection.isValid(a)) continue;
+      for (const d of a.dates) { if (!m.has(d)) m.set(d, new Set()); m.get(d).add(a.empId); }
+    }
+    return m;
+  }
+  function lastBackupAge() {
+    const lb = app.store.meta.lastBackup;
+    if (!lb) return null;
+    return Math.floor((Date.now() - new Date(lb).getTime()) / 86400000);
+  }
+  function exportJournal() {
+    const blob = new Blob([JSON.stringify(app.store.events)], { type: 'application/json' });
+    const a = h('a', { href: URL.createObjectURL(blob), download: 'conges-journal-' + todayIso() + '.json' });
+    document.body.appendChild(a); a.click(); a.remove();
+    app.store.meta.lastBackup = new Date().toISOString();
+    app.store.saveMeta();
+    toast('Sauvegarde exportée');
+    render();
+  }
+
+  // ---------- accueil (tableau de bord) ----------
+  function viewHome() {
+    const st = app.store.state();
+    const info = employeesInfo();
+    if (!info.length) {
+      return h('div', null,
+        h('div', { class: 'card' }, h('h2', null, 'Pour démarrer'),
+          h('p', null, 'Le portail est vide. Faites un import initial de vos feuilles Google Sheets (liste du personnel, reliquats, calendriers de congés) : le suivi se fera ensuite directement ici, en corrigeant ou en ajoutant les informations au fil de l\'eau.'),
+          h('div', { class: 'actions' }, h('button', { class: 'primary', onclick: () => go('import') }, 'Faire l\'import initial'),
+            h('button', { onclick: () => go('employees') }, 'Saisir un salarié à la main'))));
+    }
+    const active = info.filter(x => x.active);
+    const sum = f => Dates.round2(active.reduce((s, x) => s + (x.cur && x.cur.started ? f(x.cur) : 0), 0));
+    const y = app.today.getUTCFullYear(), mo = app.today.getUTCMonth();
+    const cur = cpByMonth(st, y), prev = cpByMonth(st, y - 1);
+    const abs = absentByDate(st);
+    const next14 = Array.from({ length: 14 }, (_, i) => (abs.get(Dates.iso(Dates.addDays(app.today, i))) || new Set()).size);
+    const last6 = [];
+    for (let i = 5; i >= 0; i--) { const mm = mo - i; last6.push(mm >= 0 ? cur[mm] : prev[mm + 12]); }
+    const absentToday = abs.get(todayIso()) ? abs.get(todayIso()).size : 0;
+
+    const acquis = sum(c => c.acquis), pris = sum(c => c.prisAjd);
+    const pct = acquis > 0 ? Math.round(pris / acquis * 100) : null;
+
+    const upcoming = [];
+    const in30 = Dates.iso(Dates.addDays(app.today, 30));
+    for (const a of st.absences.values()) {
+      if (!Projection.isValid(a)) continue;
+      const emp = st.employees.get(a.empId);
+      const next = emp ? a.dates.filter(d => d > todayIso() && d <= in30) : [];
+      if (next.length) upcoming.push({ date: next[0], emp, a, n: next.length });
+    }
+    upcoming.sort((p, q) => (p.date < q.date ? -1 : 1));
+
+    const alerts = [];
+    const age = lastBackupAge();
+    if (age === null || age > 7) alerts.push({ t: age === null ? 'Aucune sauvegarde du journal n\'a encore été faite.' : 'Dernière sauvegarde il y a ' + age + ' jours.', cls: 'bad', act: 'Sauvegarder' });
+    for (const x of info) {
+      if (!x.cur || !x.cur.started) { if (!x.active && x.e.hire) alerts.push({ t: x.e.name + ' : entre le ' + Dates.fr(x.e.hire), cls: 'ok' }); continue; }
+      if (x.cur.soldeAjd < 0) alerts.push({ t: x.e.name + ' : solde négatif (' + fmt(x.cur.soldeAjd) + ' j)', cls: 'bad' });
+      else if (x.cur.soldeAjd > st.settings.highBalance) alerts.push({ t: x.e.name + ' : solde élevé (' + fmt(x.cur.soldeAjd) + ' j)', cls: '' });
+      x.yr.warnings.forEach(w => alerts.push({ t: x.e.name + ' : ' + w, cls: '' }));
+    }
+    const top = active.filter(x => x.cur && x.cur.started).sort((p, q) => q.cur.soldeAjd - p.cur.soldeAjd).slice(0, 5);
+    const topMax = Math.max(st.settings.highBalance, ...top.map(x => x.cur.soldeAjd), 1);
+    const notifs = app.store.meta.notifications.filter(n => !n.read);
+
+    return h('div', null,
+      h('div', { class: 'dash' },
+        h('div', { class: 'tile s3' }, h('div', null, h('div', { class: 'lbl' }, 'Jours pris en ' + MONTHS[mo]), h('div', { class: 'val' }, fmt(cur[mo]))), raw(Charts.miniBars(last6))),
+        h('div', { class: 'tile s3' }, h('div', null, h('div', { class: 'lbl' }, 'Salariés en poste'), h('div', { class: 'val' }, active.length)), raw(icon('users'), 'ico')),
+        h('div', { class: 'tile s3' }, h('div', null, h('div', { class: 'lbl' }, 'Jours restants (cumul)'), h('div', { class: 'val' }, fmt(sum(c => c.soldeAjd)))), raw(icon('calendar'), 'ico')),
+        h('div', { class: 'tile grad s3' }, h('div', null, h('div', { class: 'lbl' }, 'Absents aujourd\'hui'), h('div', { class: 'val' }, absentToday)), raw(Charts.sparkline(next14))),
+
+        h('div', { class: 'card s6' }, h('div', { class: 'top', style: 'margin-bottom:6px' }, h('div', null, h('h2', { style: 'margin:0' }, 'Congés pris par mois'), h('span', { class: 'muted' }, fmt(cur.reduce((s, v) => s + v, 0)) + ' j en ' + y + ' · ' + fmt(prev.reduce((s, v) => s + v, 0)) + ' j en ' + (y - 1))),
+          h('span', { class: 'muted' }, '━ ' + y + '   ┅ ' + (y - 1))),
+          raw(Charts.areaChart({ title: 'Congés pris par mois', labels: MON3, series: [{ values: cur }, { values: prev, style: 'ghost' }], highlight: mo }), 'chartbox')),
+        h('div', { class: 'card s3' }, h('h2', null, 'Consommation des congés'), raw(Charts.gauge(pct, fmt(pris) + ' j pris sur ' + fmt(acquis) + ' acquis'), 'gaugebox'),
+          h('p', { class: 'muted', style: 'text-align:center;margin:8px 0 0' }, 'Jours pris / droits acquis en ' + y)),
+        h('div', { class: 'card s3' }, h('h2', null, 'Prochains congés'),
+          upcoming.length ? upcoming.slice(0, 5).map(u => h('div', { class: 'list-row' }, h('div', null, h('b', null, u.emp.name), h('small', null, TYPES[u.a.type].label + ' · ' + Dates.fr(u.date))), h('span', { class: 'pill-chip' }, u.n + ' j')))
+            : h('div', { class: 'muted' }, 'Aucune absence dans les 30 jours.')),
+
+        h('div', { class: 'card s4' }, h('h2', null, 'Points d\'attention'),
+          alerts.length ? alerts.slice(0, 6).map(a => h('div', { class: 'alert ' + a.cls }, a.t, a.act ? [' ', h('button', { class: 'small', onclick: exportJournal }, a.act)] : null)) : h('div', { class: 'muted' }, 'Rien à signaler.'),
+          h('div', { class: 'actions' }, h('button', { class: 'primary', onclick: () => go('employees') }, 'Voir les salariés'))),
+        h('div', { class: 'card s4' }, h('h2', null, 'Soldes les plus élevés'),
+          top.map(x => h('div', { class: 'bar-row' }, h('div', { class: 'meta' }, h('span', null, x.e.name), h('b', null, fmt(x.cur.soldeAjd) + ' j')),
+            h('div', { class: 'progress' + (x.cur.soldeAjd > st.settings.highBalance ? ' warn' : '') }, h('i', { style: 'width:' + Math.max(2, Math.min(100, x.cur.soldeAjd / topMax * 100)) + '%' }))))),
+        h('div', { class: 'card s4' }, h('h2', null, 'Notifications'),
+          notifs.length ? [notifs.slice(0, 4).map(n => h('div', { class: 'alert' }, n.text)),
+            h('div', { class: 'actions' }, h('button', { class: 'small', onclick: () => { app.store.meta.notifications.forEach(n => { n.read = true; }); app.store.saveMeta(); render(); } }, 'Tout marquer comme lu'))]
+            : h('div', { class: 'muted' }, 'Aucune notification.'),
+          h('p', { class: 'muted', style: 'margin-top:14px' }, 'Sauvegarde : ' + (app.store.meta.lastBackup ? Dates.fr(app.store.meta.lastBackup.slice(0, 10)) : 'jamais')),
+          h('div', { class: 'actions', style: 'margin-top:4px' }, h('button', { onclick: exportJournal }, 'Exporter une sauvegarde')))));
+  }
+
+  // ---------- salariés ----------
+  function viewEmployees() {
+    const st = app.store.state();
+    let info = employeesInfo();
+    const q = Match.normName(app.q || '');
+    if (q) info = info.filter(x => Match.normName(x.e.name).includes(q) || String(x.e.matricule) === q);
+    const years = [];
+    for (let y = st.settings.startYear; y <= app.today.getUTCFullYear(); y++) years.push(y);
+    const body = info.map(x => h('tr', { class: 'click', onclick: () => go('employee/' + encodeURIComponent(x.e.id)) },
+      h('td', { class: 'n' }, x.e.matricule),
+      h('td', null, h('span', { class: 'avatar' }, initials(x.e.name)), x.e.name, !x.active ? h('span', { class: 'chip' }, x.e.hire && Dates.parse(x.e.hire) > app.today ? 'pas encore entré' : 'parti') : null),
+      h('td', null, Dates.fr(x.e.hire)),
+      years.map(y => { const r = x.yr.rows.find(r => r.year === y); return r && r.started ? h('td', { class: 'n' }, fmt(r.droit) + ' / ' + fmt(r.pris)) : h('td', { class: 'n muted' }, '—'); }),
+      h('td', { class: 'n ' + (x.cur && x.cur.soldeAjd < 0 ? 'neg' : 'pos') }, h('b', null, x.cur && x.cur.started ? fmt(x.cur.soldeAjd) : '—'))));
+    const heads = [{ t: 'Mat.', n: true }, 'Salarié', 'Entrée', ...years.map(y => ({ t: String(y), n: true })), { t: 'Solde', n: true }];
+    return h('div', null,
+      h('div', { class: 'top' }, h('div', null, h('h1', null, 'Salariés'), h('p', { class: 'sub' }, 'Triés par matricule · cellules : droit acquis / jours pris · solde à ce jour')),
+        h('button', { class: 'primary', onclick: () => { app.newEmp = !app.newEmp; render(); } }, '+ Nouveau salarié')),
+      app.newEmp ? employeeForm(null) : null,
+      q ? h('div', { class: 'alert ok' }, info.length + ' résultat(s) pour « ' + app.q + ' » ', h('button', { class: 'small', onclick: () => { app.q = ''; document.getElementById('search').value = ''; render(); } }, 'Effacer')) : null,
+      h('div', { class: 'card' }, info.length ? table(heads, body) : h('div', { class: 'muted' }, q ? 'Aucun salarié ne correspond.' : 'Aucun salarié. Faites l\'import initial ou ajoutez-en un.')));
+  }
+
+  function employeeForm(emp) {
+    const f = {
+      mat: h('input', { type: 'number', value: emp ? emp.matricule : '', disabled: !!emp }),
+      name: h('input', { value: emp ? emp.name : '' }),
+      hire: h('input', { type: 'date', value: emp ? emp.hire : '' }),
+      exit: h('input', { type: 'date', value: emp && emp.exit ? emp.exit : '' }),
+      reason: h('input', { placeholder: emp ? 'Motif de la modification (obligatoire)' : 'Motif (facultatif)' })
+    };
+    return h('div', { class: 'card' }, h('h2', null, emp ? 'Modifier la fiche' : 'Nouveau salarié'),
+      h('div', { class: 'row' }, field('Matricule', f.mat), field('Nom', f.name), field('Date d\'entrée', f.hire), field('Date de sortie (si départ)', f.exit)),
+      field('Motif', f.reason),
+      h('div', { class: 'actions' },
+        h('button', { class: 'primary', onclick: guard(async () => {
+          const st = app.store.state();
+          const mat = parseInt(f.mat.value, 10);
+          if (!emp && !(mat > 0)) throw new Error('Matricule requis');
+          const id = emp ? emp.id : 'emp-' + mat;
+          if (!emp && st.employees.has(id)) throw new Error('Ce matricule existe déjà');
+          if (!f.name.value.trim()) throw new Error('Nom requis');
+          if (!f.hire.value) throw new Error('Date d\'entrée requise');
+          if (emp && !f.reason.value.trim()) throw new Error('Indiquez un motif pour que la modification soit tracée dans le journal');
+          app.store.append('employee.set', id, { matricule: emp ? emp.matricule : mat, name: f.name.value.trim(), hire: f.hire.value, exit: f.exit.value || null, locked: emp ? true : false, source: emp ? emp.source : 'manual' }, f.reason.value.trim());
+          app.newEmp = false; app.editEmp = false;
+          toast(emp ? 'Fiche modifiée' : 'Salarié créé');
+          if (!emp) go('employee/' + encodeURIComponent(id));
+        }) }, 'Enregistrer'),
+        h('button', { onclick: () => { app.newEmp = false; app.editEmp = false; render(); } }, 'Annuler')));
+  }
+
+  // ---------- fiche salarié ----------
+  function absenceDates(start, end, halfStart, halfEnd) {
+    const st = app.store.state();
+    const hol = new Set(st.holidays.keys());
+    const dates = Dates.workdaysBetween(start, end, hol);
+    const half = [];
+    if (halfStart && dates.length && dates[0] === start) half.push(dates[0]);
+    if (halfEnd && dates.length && dates[dates.length - 1] === end && !half.includes(end)) half.push(end);
+    return { dates, half, days: dates.length - half.length / 2 };
+  }
+
+  function absenceForm(emp, abs, pre) {
+    const f = {
+      type: h('select', null, Object.keys(TYPES).map(k => h('option', { value: k, selected: abs ? abs.type === k : k === 'CP' }, TYPES[k].label))),
+      start: h('input', { type: 'date', value: abs ? abs.start : (pre ? pre.start : '') }),
+      end: h('input', { type: 'date', value: abs ? abs.end : (pre ? pre.end : '') }),
+      hs: h('input', { type: 'checkbox', checked: abs && abs.half && abs.half.includes(abs.start) }),
+      he: h('input', { type: 'checkbox', checked: abs && abs.half && abs.half.includes(abs.end) && abs.start !== abs.end }),
+      status: h('select', null, h('option', { value: 'valide', selected: !abs || abs.status === 'valide' }, 'Validé (décompté)'), h('option', { value: 'demande', selected: abs && abs.status === 'demande' }, 'Demandé (non décompté)')),
+      note: h('input', { value: abs ? abs.note || '' : '', placeholder: 'Commentaire' }),
+      reason: h('input', { placeholder: abs ? 'Motif de la modification (obligatoire)' : 'Motif (facultatif)' })
+    };
+    const preview = h('div', { class: 'muted' }, '');
+    const upd = () => {
+      if (f.start.value && f.end.value && f.end.value >= f.start.value) {
+        const r = absenceDates(f.start.value, f.end.value, f.hs.checked, f.he.checked);
+        preview.textContent = fmt(r.days) + ' jour(s) décompté(s) (lundi-vendredi, hors jours fériés)';
+      } else preview.textContent = '';
+    };
+    [f.start, f.end, f.hs, f.he].forEach(i => i.addEventListener('input', upd));
+    upd();
+    return h('div', { class: 'card' }, h('h2', null, abs ? 'Modifier l\'absence' : 'Ajouter une absence'),
+      h('div', { class: 'row' }, field('Type', f.type), field('Du', f.start), field('Au (inclus)', f.end), field('Statut', f.status)),
+      h('div', { class: 'row check' }, h('label', null, f.hs, 'Demi-journée le premier jour'), h('label', null, f.he, 'Demi-journée le dernier jour')),
+      h('div', { class: 'row' }, field('Commentaire', f.note), field('Motif', f.reason)),
+      preview,
+      h('div', { class: 'actions' },
+        h('button', { class: 'primary', onclick: guard(async () => {
+          const st = app.store.state();
+          if (!f.start.value || !f.end.value) throw new Error('Dates requises');
+          if (f.end.value < f.start.value) throw new Error('La date de fin précède la date de début');
+          if (emp.hire && f.start.value < emp.hire) throw new Error('Le début précède la date d\'entrée (' + Dates.fr(emp.hire) + ')');
+          if (abs && !f.reason.value.trim()) throw new Error('Indiquez un motif pour que la modification soit tracée dans le journal');
+          const r = absenceDates(f.start.value, f.end.value, f.hs.checked, f.he.checked);
+          if (!r.dates.length) throw new Error('Aucun jour ouvré sur cette période');
+          const taken = new Set();
+          for (const a of st.absences.values()) if (a.empId === emp.id && Projection.isValid(a) && (!abs || a.id !== abs.id)) a.dates.forEach(d => taken.add(d));
+          const overlap = r.dates.filter(d => taken.has(d));
+          if (overlap.length && !confirm(overlap.length + ' jour(s) chevauchent une absence existante (' + Dates.fr(overlap[0]) + '…). Enregistrer quand même ?')) return;
+          const id = abs ? abs.id : app.store.newId('abs');
+          app.store.append('absence.set', id, {
+            empId: emp.id, type: f.type.value, start: r.dates[0], end: r.dates[r.dates.length - 1], dates: r.dates, half: r.half, days: r.days,
+            status: f.status.value, source: abs ? abs.source : 'manual', locked: abs ? true : false, note: f.note.value.trim()
+          }, f.reason.value.trim());
+          const after = Projection.yearRows(app.store.state(), emp.id, app.today).current;
+          if (after && after.soldeAjd < 0) toast('Attention : le solde de ' + emp.name + ' devient négatif (' + fmt(after.soldeAjd) + ' j)', true);
+          else toast('Absence enregistrée');
+          app.absForm = null; render();
+        }) }, 'Enregistrer'),
+        h('button', { onclick: () => { app.absForm = null; render(); } }, 'Annuler')));
+  }
+
+  function viewEmployee(id) {
+    const st = app.store.state();
+    const emp = st.employees.get(id);
+    if (!emp) return h('div', { class: 'card' }, 'Salarié introuvable. ', h('a', { href: '#/employees' }, 'Retour à la liste'));
+    const yr = Projection.yearRows(st, id, app.today);
+    const led = Projection.ledger(st, id, app.today);
+    const abs = Array.from(st.absences.values()).filter(a => a.empId === id && a.status !== 'annule' && !a.cancelled).sort((a, b) => (a.start < b.start ? 1 : -1));
+    const adjs = Array.from(st.adjustments.values()).filter(a => a.empId === id && !a.voided).sort((a, b) => (a.date < b.date ? 1 : -1));
+    const op = st.openings.get(id);
+    const cur = yr.current;
+    const hire = emp.hire ? Dates.parse(emp.hire) : null;
+    const seniority = hire && hire <= app.today ? Dates.fullYears(hire, app.today) : null;
+
+    const yearsTable = table(['Année', { t: 'Report', n: true }, { t: 'Droit', n: true }, { t: 'Ajust.', n: true }, { t: 'Pris', n: true }, { t: 'Planifié', n: true }, { t: 'Solde fin d\'année', n: true }, { t: 'Maladie/autres', n: true }],
+      yr.rows.map(r => r.started
+        ? h('tr', null, h('td', null, r.year), h('td', { class: 'n' }, fmt(r.report)), h('td', { class: 'n' }, fmt(r.droit), r.annualRate ? h('span', { class: 'muted' }, ' (' + fmt(r.annualRate) + ' j/an)') : null), h('td', { class: 'n' }, r.adj ? signed(r.adj) : ''), h('td', { class: 'n' }, fmt(r.pris)), h('td', { class: 'n muted' }, r.planifie ? fmt(r.planifie) : ''), h('td', { class: 'n' }, h('b', null, fmt(r.solde))),
+          h('td', { class: 'n muted' }, Object.keys(r.byType).filter(k => !TYPES[k].deducts).map(k => TYPES[k].label + ' ' + fmt(r.byType[k])).join(', ')))
+        : h('tr', { class: 'muted' }, h('td', null, r.year), h('td', { colspan: 7 }, 'Pas encore entré'))));
+
+    const ledgerByYear = {};
+    led.forEach(l => { const y = l.date.slice(0, 4); (ledgerByYear[y] = ledgerByYear[y] || []).push(l); });
+    const ledgerView = Object.keys(ledgerByYear).sort().reverse().map((y, i) => h('details', { open: i === 0 }, h('summary', null, y + ' — solde en fin de période : ' + fmt(ledgerByYear[y][ledgerByYear[y].length - 1].balance) + ' j'),
+      table(['Date', 'Mouvement', { t: 'Variation', n: true }, { t: 'Solde', n: true }], ledgerByYear[y].map(l => h('tr', null, h('td', null, Dates.fr(l.date)), h('td', null, l.label), h('td', { class: 'n ' + (l.delta < 0 ? 'neg' : l.delta > 0 ? 'pos' : 'muted') }, l.delta ? signed(l.delta) : '0'), h('td', { class: 'n' }, fmt(l.balance)))))));
+
+    const adjF = { date: h('input', { type: 'date', value: todayIso() }), days: h('input', { type: 'number', step: '0.25', placeholder: 'ex. +2 ou -1,5' }), reason: h('input', { placeholder: 'Motif (obligatoire)' }) };
+    const opF = { days: h('input', { type: 'number', step: '0.25', value: op ? op.days : '' }), reason: h('input', { placeholder: 'Motif (obligatoire)' }) };
+    const af = app.absForm;
+
+    return h('div', null,
+      h('div', { class: 'top' }, h('div', null, h('p', { class: 'sub', style: 'margin-bottom:10px' }, h('a', { href: '#/employees' }, '← Salariés')),
+        h('div', { class: 'profile' }, h('span', { class: 'avatar lg' }, initials(emp.name)),
+          h('div', null, h('h1', null, emp.name), h('div', { class: 'muted' }, 'Matricule ' + emp.matricule + ' · entrée le ' + Dates.fr(emp.hire) + (emp.exit ? ' · sortie le ' + Dates.fr(emp.exit) : '')),
+            h('div', { style: 'margin-top:6px' }, seniority != null ? h('span', { class: 'pill-chip' }, seniority + (seniority > 1 ? ' ans' : ' an') + ' d\'ancienneté') : null, emp.locked ? h('span', { class: 'chip lock' }, 'fiche corrigée dans le portail') : null)))),
+        h('div', { class: 'actions', style: 'margin-top:0' }, h('button', { onclick: () => { app.editEmp = !app.editEmp; render(); } }, 'Modifier la fiche'),
+          h('button', { class: 'primary', onclick: () => { app.absForm = { new: true }; render(); } }, '+ Absence'))),
+      app.editEmp ? employeeForm(emp) : null,
+      h('div', { class: 'grid' },
+        h('div', { class: 'kpi' }, h('b', { class: cur && cur.soldeAjd < 0 ? 'neg' : '' }, cur && cur.started ? fmt(cur.soldeAjd) : '—'), h('span', null, 'jours restants à ce jour')),
+        h('div', { class: 'kpi' }, h('b', null, cur && cur.started ? fmt(cur.acquis) : '—'), h('span', null, 'acquis en ' + app.today.getUTCFullYear() + ' (à ce jour)')),
+        h('div', { class: 'kpi' }, h('b', null, cur && cur.started ? fmt(cur.prisAjd) : '—'), h('span', null, 'pris en ' + app.today.getUTCFullYear())),
+        h('div', { class: 'kpi' }, h('b', null, cur && cur.started ? fmt(cur.planifie) : '—'), h('span', null, 'planifiés (à venir)'))),
+      yr.warnings.map(w => h('div', { class: 'alert' }, w)),
+      af ? absenceForm(emp, af.abs, af.prefill) : null,
+      h('div', { class: 'card' }, h('h2', null, 'Soldes par année'), yearsTable),
+      h('div', { class: 'card' }, h('h2', null, 'Absences'),
+        abs.length ? table(['Type', 'Période', { t: 'Jours', n: true }, 'Origine', ''], abs.map(a => h('tr', null,
+          h('td', null, TYPES[a.type].label, a.status === 'demande' ? h('span', { class: 'chip lock' }, 'demandé') : null),
+          h('td', null, Dates.fr(a.start) + (a.end !== a.start ? ' → ' + Dates.fr(a.end) : ''), a.note ? h('div', { class: 'muted' }, a.note) : null),
+          h('td', { class: 'n' }, fmt(a.days)),
+          h('td', null, a.source === 'import' ? h('span', { class: 'chip import' }, 'import') : h('span', { class: 'chip' }, 'manuel'), a.locked && a.source === 'import' ? h('span', { class: 'chip lock' }, 'corrigé') : null),
+          h('td', { class: 'n' }, h('button', { class: 'small', onclick: () => { app.absForm = { abs: a }; render(); window.scrollTo(0, 0); } }, 'Modifier'), ' ',
+            h('button', { class: 'small danger', onclick: guard(async () => { const why = prompt('Motif de l\'annulation :'); if (why == null) return; if (!why.trim()) throw new Error('Un motif est requis'); app.store.append('absence.cancel', a.id, {}, why.trim()); toast('Absence annulée'); }) }, 'Annuler'))))) : h('div', { class: 'muted' }, 'Aucune absence.')),
+      h('div', { class: 'card' }, h('h2', null, 'Corrections du solde'),
+        h('p', { class: 'muted' }, 'Un ajustement ajoute une ligne datée au grand livre (jamais d\'écrasement) ; le reliquat de départ est le solde au ' + Dates.fr(op ? op.asOf : '2022-12-31') + '.'),
+        h('div', { class: 'row' }, field('Reliquat de départ (jours)', opF.days), field('Motif', opF.reason),
+          h('div', null, h('button', { onclick: guard(async () => {
+            if (opF.days.value === '') throw new Error('Saisissez un nombre de jours');
+            if (!opF.reason.value.trim()) throw new Error('Un motif est requis');
+            app.store.append('opening.set', id, { asOf: op ? op.asOf : '2022-12-31', days: parseFloat(opF.days.value), source: 'manual' }, opF.reason.value.trim()); toast('Reliquat corrigé');
+          }) }, 'Corriger le reliquat'))),
+        h('div', { class: 'row' }, field('Date', adjF.date), field('Jours (+/−)', adjF.days), field('Motif', adjF.reason),
+          h('div', null, h('button', { onclick: guard(async () => {
+            const d = parseFloat(adjF.days.value);
+            if (!adjF.date.value || isNaN(d) || d === 0) throw new Error('Date et nombre de jours non nul requis');
+            if (!adjF.reason.value.trim()) throw new Error('Un motif est requis');
+            app.store.append('adjustment.add', app.store.newId('adj'), { empId: id, date: adjF.date.value, days: d, reason: adjF.reason.value.trim() }, adjF.reason.value.trim()); toast('Ajustement ajouté');
+          }) }, 'Ajouter un ajustement'))),
+        adjs.length ? table(['Date', 'Motif', { t: 'Jours', n: true }, ''], adjs.map(a => h('tr', null, h('td', null, Dates.fr(a.date)), h('td', null, a.reason), h('td', { class: 'n' }, signed(a.days)),
+          h('td', { class: 'n' }, h('button', { class: 'small danger', onclick: guard(async () => { const why = prompt('Motif de l\'annulation :'); if (!why || !why.trim()) return; app.store.append('adjustment.void', a.id, {}, why.trim()); }) }, 'Annuler'))))) : null),
+      h('div', { class: 'card' }, h('h2', null, 'Grand livre'), ledgerView.length ? ledgerView : h('div', { class: 'muted' }, 'Aucun mouvement.')));
+  }
+
+  // ---------- calendrier (mois / année) ----------
+  function viewCalendar() {
+    const st = app.store.state();
+    if (app.calYear == null) { app.calYear = app.today.getUTCFullYear(); app.calMonth = app.today.getUTCMonth(); }
+    const mode = app.calMode, y = app.calYear, m = app.calMonth;
+    const from = mode === 'year' ? Dates.utc(y, 0, 1) : Dates.utc(y, m, 1);
+    const to = mode === 'year' ? Dates.utc(y, 11, 31) : Dates.endOfMonth(y, m);
+    const fromIso = Dates.iso(from), toIso = Dates.iso(to);
+    const prefix = mode === 'year' ? y + '-' : y + '-' + String(m + 1).padStart(2, '0') + '-';
+
+    const emps = Array.from(st.employees.values()).sort(byMat).filter(e => !(e.hire && e.hire > toIso) && !(e.exit && e.exit < fromIso));
+    const idx = new Map();
+    for (const a of st.absences.values()) {
+      if (!Projection.isValid(a)) continue;
+      const mm = idx.get(a.empId) || new Map();
+      const hs = new Set(a.half || []);
+      a.dates.forEach(d => mm.set(d, { abs: a, code: TYPES[a.type].code, cp: a.type === 'CP', half: hs.has(d), w: hs.has(d) ? 0.5 : 1 }));
+      idx.set(a.empId, mm);
+    }
+    const days = [];
+    for (let t = from.getTime(); t <= to.getTime(); t += 86400000) days.push(new Date(t));
+
+    const head1 = [], head2 = [];
+    if (mode === 'year') {
+      head1.push(h('th', { class: 'name', rowspan: 2 }, 'Salarié'), h('th', { class: 'tot', rowspan: 2, title: 'Jours de congé annuel pris dans l\'année' }, 'CP'));
+      for (let k = 0; k < 12; k++) head1.push(h('th', { class: 'mth', colspan: Dates.endOfMonth(y, k).getUTCDate() }, MONTHS[k]));
+    } else {
+      head1.push(h('th', { class: 'name' }, ''), h('th', { class: 'tot' }, ''));
+      days.forEach(d => head1.push(h('th', { class: Dates.isWorkday(d) ? '' : 'we' }, WD[d.getUTCDay()])));
+      head2.push(h('th', { class: 'name' }, 'Salarié'), h('th', { class: 'tot', title: 'Jours de congé annuel pris dans le mois' }, 'CP'));
+    }
+    days.forEach(d => {
+      const th = h('th', { class: (Dates.isWorkday(d) ? '' : 'we') + (Dates.iso(d) === todayIso() ? ' today' : '') }, d.getUTCDate());
+      head2.push(th);
+    });
+
+    const body = emps.map(e => {
+      const mm = idx.get(e.id) || new Map();
+      let cp = 0, oth = 0;
+      for (const [d, a] of mm) if (d.startsWith(prefix)) { if (a.cp) cp += a.w; else oth += a.w; }
+      const cells = days.map(d => {
+        const iso = Dates.iso(d);
+        const a = mm.get(iso);
+        const off = (e.hire && iso < e.hire) || (e.exit && iso > e.exit);
+        if (a) return h('td', { class: (a.cp ? 'cp' : 'oth') + (a.half ? ' half' : ''), title: TYPES[a.abs.type].label + ' · ' + Dates.fr(a.abs.start) + ' → ' + Dates.fr(a.abs.end) + ' (' + fmt(a.abs.days) + ' j)' + (a.half ? ' · demi-journée' : ''), onclick: () => { app.keepAbsForm = true; app.absForm = { abs: a.abs }; go('employee/' + encodeURIComponent(e.id)); } }, a.code);
+        if (off) return h('td', { class: 'off' });
+        if (!Dates.isWorkday(d)) return h('td', { class: 'we' });
+        if (st.holidays.has(iso)) return h('td', { class: 'hol', title: st.holidays.get(iso) || 'Jour férié' }, 'F');
+        return h('td', { class: 'free', title: 'Ajouter une absence le ' + Dates.fr(iso), onclick: () => { app.keepAbsForm = true; app.absForm = { new: true, prefill: { start: iso, end: iso } }; go('employee/' + encodeURIComponent(e.id)); } });
+      });
+      return h('tr', null, h('td', { class: 'name', title: e.name }, h('a', { href: '#/employee/' + encodeURIComponent(e.id) }, e.name)), h('td', { class: 'tot' + (cp ? '' : ' dim') }, fmt(cp)), cells);
+    });
+
+    const shift = k => () => {
+      if (mode === 'year') app.calYear += k;
+      else { let mm = app.calMonth + k, yy = app.calYear; if (mm < 0) { mm = 11; yy--; } if (mm > 11) { mm = 0; yy++; } app.calMonth = mm; app.calYear = yy; }
+      render();
+    };
+    const wrap = h('div', { class: 'card cal ' + mode },
+      emps.length ? h('table', null, h('thead', null, h('tr', null, head1), mode === 'month' ? h('tr', null, head2) : h('tr', null, head2)), h('tbody', null, body)) : h('div', { class: 'muted' }, 'Aucun salarié sur cette période.'),
+      h('div', { class: 'legend' },
+        h('span', null, h('i', { style: 'background:var(--accent)' }), 'C congé annuel'), h('span', null, h('i', { style: 'background:var(--bad-soft);border:1px solid var(--bad)' }), 'M maladie · Mt maternité · P paternité · E événement · S sans solde · R récupération · A absence'),
+        h('span', null, h('i', { style: 'background:var(--warn-soft);border:1px solid var(--warn)' }), 'F jour férié'), h('span', null, h('i', { style: 'background:var(--sand-soft)' }), 'week-end'), h('span', null, 'Cliquez sur une case libre pour ajouter une absence, sur une absence pour la modifier.')));
+    if (mode === 'year' && y === app.today.getUTCFullYear()) setTimeout(() => { const t = wrap.querySelector('th.today'); if (t) wrap.scrollLeft = Math.max(0, t.offsetLeft - wrap.clientWidth / 2); }, 0);
+    return h('div', null,
+      h('div', { class: 'top' }, h('div', null, h('h1', null, 'Calendrier'), h('p', { class: 'sub' }, mode === 'year' ? 'Année ' + y : MONTHS[m] + ' ' + y)),
+        h('div', { class: 'actions', style: 'margin-top:0;align-items:center' },
+          seg([['month', 'Mois'], ['year', 'Année']], mode, k => { app.calMode = k; render(); }, 'Affichage'),
+          h('button', { onclick: shift(-1), 'aria-label': 'Précédent' }, '←'),
+          h('button', { onclick: () => { app.calYear = app.today.getUTCFullYear(); app.calMonth = app.today.getUTCMonth(); render(); } }, 'Aujourd\'hui'),
+          h('button', { onclick: shift(1), 'aria-label': 'Suivant' }, '→'))),
+      wrap);
+  }
+
+  // ---------- import initial ----------
+  function readFile(f) { return new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result)); r.onerror = () => rej(r.error); r.readAsText(f); }); }
+  function setSource(det) {
+    if (det.role === 'list') app.importSources.list = det.data;
+    else if (det.role === 'reliq') app.importSources.reliq = det.data;
+    else if (det.role === 'calendar') app.importSources.calendars[det.year] = det.data;
+    else return false;
+    return true;
+  }
+
+  function viewImport() {
+    const src = app.importSources;
+    const years = Object.keys(src.calendars).sort();
+    const populated = app.store.state().employees.size > 0;
+    const status = h('div', null,
+      h('div', null, src.list ? '✓ Liste du personnel : ' + src.list.employees.length + ' salariés' : '○ Liste du personnel (Matricule / Employé / Date d\'entrée)'),
+      h('div', null, src.reliq ? '✓ Feuille de calcul brut (reliquats) : ' + src.reliq.employees.length + ' lignes' : '○ Feuille de calcul brut (reliquats) — facultative mais utile pour le reliquat de départ'),
+      h('div', null, years.length ? '✓ Calendriers : ' + years.join(', ') : '○ Calendriers de congés (un par année)'));
+    const input = h('input', { type: 'file', multiple: true, accept: '.csv,text/csv' });
+    const rep = app.importPlan ? importReport(app.importPlan) : null;
+    return h('div', null, h('h1', null, 'Import initial des feuilles'),
+      h('p', { class: 'sub' }, 'Les feuilles servent uniquement à démarrer : une fois importées, le suivi se fait dans le portail. Le portail affiche d\'abord ce qui changerait, vous validez, et vos corrections manuelles ne sont jamais écrasées.'),
+      populated ? h('div', { class: 'alert' }, 'Le portail contient déjà des données et fait désormais foi. Un nouvel import ne devrait servir qu\'à rattraper un oubli : relisez bien l\'analyse avant d\'appliquer.') : null,
+      h('div', { class: 'card' }, h('h2', null, '1. Charger les données'),
+        h('p', { class: 'muted' }, 'Depuis des fichiers CSV (Google Sheets → Fichier → Télécharger → CSV, un onglet par fichier ; le type de fichier est reconnu automatiquement) :'),
+        input,
+        h('div', { class: 'actions' },
+          h('button', { onclick: guard(async () => {
+            if (!input.files.length) throw new Error('Choisissez un ou plusieurs fichiers CSV');
+            const notes = [];
+            for (const f of input.files) {
+              const det = Sheets.detect(Csv.parse(await readFile(f)));
+              if (!setSource(det)) notes.push(f.name + ' : type de fichier non reconnu');
+            }
+            if (notes.length) toast(notes.join(' · '), true);
+            app.importPlan = null; render();
+          }) }, 'Lire les fichiers'),
+          h('button', { onclick: guard(fetchFromGoogle), disabled: !app.auth }, app.auth ? 'Lire depuis Google Sheets' : 'Google Sheets (connexion dans « Paramètres »)')),
+        h('div', { style: 'margin-top:12px' }, status)),
+      h('div', { class: 'card' }, h('h2', null, '2. Analyser les changements'),
+        h('div', { class: 'actions' }, h('button', { class: 'primary', onclick: guard(async () => { app.importPlan = Importer.plan({ list: src.list, reliq: src.reliq, calendars: Object.values(src.calendars) }, app.store.state(), app.today); render(); }) }, 'Analyser')),
+        rep),
+      app.importPlan && app.importPlan.changes ? h('div', { class: 'card' }, h('h2', null, '3. Appliquer'),
+        h('p', null, app.importPlan.changes + ' changement(s) seront ajoutés au journal. Rien n\'est supprimé : tout reste annulable par une correction.'),
+        h('div', { class: 'actions' }, h('button', { class: 'primary', onclick: guard(async () => {
+          if (populated && !confirm('Le portail est déjà votre référence de suivi. Appliquer cet import peut ajouter ou retirer des congés d\'après les feuilles. Continuer ?')) return;
+          app.store.appendMany(app.importPlan.events); toast('Import appliqué'); app.importPlan = null; go('employees');
+        }) }, 'Appliquer l\'import'))) : null);
+  }
+
+  async function fetchFromGoogle() {
+    if (!app.auth) throw new Error('Connectez-vous à Google dans « Paramètres »');
+    const s = app.store.state().settings.sources;
+    const get = (id, gid) => Sheets.fetchRowsViaApi(app.auth.getToken, id, gid);
+    const list = Sheets.detect(await get(s.listSheetId, s.listGid));
+    if (list.role !== 'list') throw new Error('L\'onglet « Liste Personnel » n\'a pas le format attendu');
+    app.importSources.list = list.data;
+    try { const r = Sheets.detect(await get(s.reliqSheetId, s.reliqGid)); if (r.role === 'reliq') app.importSources.reliq = r.data; } catch (e) { toast('Reliquats : ' + e.message, true); }
+    for (const y of Object.keys(s.calendarGids)) {
+      try { const c = Sheets.detect(await get(s.calendarSheetId, s.calendarGids[y])); if (c.role === 'calendar') app.importSources.calendars[c.year] = c.data; }
+      catch (e) { toast('Calendrier ' + y + ' : ' + e.message, true); }
+    }
+    app.importPlan = null; toast('Feuilles lues depuis Google Sheets'); render();
+  }
+
+  function importReport(plan) {
+    const r = plan.report;
+    const list = (title, arr, cls) => arr.length ? h('details', { open: arr.length <= 6 }, h('summary', null, title + ' (' + arr.length + ')'), arr.map(x => h('div', { class: cls ? 'alert ' + cls : '' }, x))) : null;
+    return h('div', null,
+      plan.changes ? null : h('div', { class: 'alert ok' }, 'Rien à importer : le portail est déjà à jour avec les feuilles.'),
+      list('Salariés à créer', r.newEmployees), list('Salariés à mettre à jour', r.changedEmployees), list('Reliquats de départ', r.openings),
+      list('Absences à ajouter', r.addedAbsences), list('Absences à retirer (retirées de la feuille)', r.removedAbsences),
+      r.holidays ? h('div', null, r.holidays + ' jour(s) férié(s) à ajouter') : null,
+      list('Désaccords : vos corrections sont conservées', r.conflicts, 'bad'),
+      list('Avertissements', r.warnings, ''),
+      (r.ignored.A || r.ignored.D) ? h('div', { class: 'muted' }, 'Ignorés comme convenu : ' + r.ignored.A + ' « A » (absence) et ' + r.ignored.D + ' « D » (démission).') : null);
+  }
+
+  // ---------- règles & fériés ----------
+  const RULE_FIELDS = [['baseAnnual', 'Jours par an', '0.5'], ['seniorityStep', 'Tranche d\'ancienneté (ans)', '1'], ['seniorityBonus', 'Jours par tranche', '0.5'], ['maxAnnual', 'Plafond annuel', '0.5']];
+  function viewRules() {
+    const st = app.store.state();
+    const cur = Rules.rulesAt(st.rules, todayIso());
+    // Le brouillon survit aux rafraîchissements de l'écran (simulation, synchro)
+    const dr = app.ruleDraft;
+    const val = dr ? dr.values : cur;
+    const f = {};
+    RULE_FIELDS.forEach(([k, , step]) => { f[k] = h('input', { type: 'number', step, value: val[k] }); });
+    f.method = h('select', null, Object.keys(Rules.METHOD_LABELS).map(k => h('option', { value: k, selected: val.seniorityMethod === k }, Rules.METHOD_LABELS[k])));
+    f.mode = h('select', null, h('option', { value: 'entry', selected: val.monthMode === 'entry' }, 'Le mois d\'entrée compte en entier'), h('option', { value: 'completed', selected: val.monthMode === 'completed' }, 'Mois révolus seulement'));
+    f.from = h('input', { type: 'date', value: dr ? dr.effectiveFrom : Dates.iso(Dates.utc(app.today.getUTCFullYear(), 0, 1)) });
+    f.label = h('input', { placeholder: 'Intitulé (ex. Prorata à l\'anniversaire)', value: dr ? dr.label : '' });
+    f.reason = h('input', { placeholder: 'Motif du changement (obligatoire)', value: dr ? dr.reason : '' });
+    const draft = () => ({
+      effectiveFrom: f.from.value, label: f.label.value.trim(), reason: f.reason.value.trim(),
+      values: { baseAnnual: parseFloat(f.baseAnnual.value), seniorityStep: parseFloat(f.seniorityStep.value), seniorityBonus: parseFloat(f.seniorityBonus.value), maxAnnual: parseFloat(f.maxAnnual.value), seniorityMethod: f.method.value, monthMode: f.mode.value }
+    });
+    const hf = { date: h('input', { type: 'date' }), label: h('input', { placeholder: 'ex. Aïd al-Fitr (date hijri)' }) };
+    const hols = Array.from(st.holidays.keys()).sort().reverse();
+    return h('div', null, h('h1', null, 'Règles & jours fériés'),
+      h('p', { class: 'sub' }, 'Chaque changement de règle est daté, tracé, et simulé avant application.'),
+      h('div', { class: 'card' }, h('h2', null, 'Règles en vigueur au ' + Dates.fr(app.today)),
+        h('div', null, fmt(cur.baseAnnual) + ' j/an · +' + fmt(cur.seniorityBonus) + ' j par tranche de ' + cur.seniorityStep + ' ans (plafond ' + fmt(cur.maxAnnual) + ' j) · ancienneté : ' + Rules.METHOD_LABELS[cur.seniorityMethod] + ' · ' + (cur.monthMode === 'entry' ? 'mois d\'entrée compté' : 'mois révolus')),
+        h('p', { class: 'muted' }, 'Congés décomptés du lundi au vendredi, hors jours fériés. Barème issu du Code du travail marocain (loi 65-99) : à faire valider par votre conseil juridique.'),
+        st.rules.length > 1 ? table(['Effet', 'Intitulé', 'Motif'], st.rules.filter(r => !r.base).map(r => h('tr', null, h('td', null, Dates.fr(r.effectiveFrom)), h('td', null, r.label || Rules.METHOD_LABELS[r.values.seniorityMethod]), h('td', null, r.reason)))) : null),
+      h('div', { class: 'card' }, h('h2', null, 'Modifier les règles'),
+        h('div', { class: 'row' }, RULE_FIELDS.map(([k, l]) => field(l, f[k])), field('Ancienneté appréciée', f.method), field('Prorata année d\'entrée', f.mode)),
+        h('div', { class: 'row' }, field('À partir du', f.from), field('Intitulé', f.label), field('Motif', f.reason)),
+        h('div', { class: 'actions' },
+          h('button', { onclick: guard(async () => {
+            const d = draft();
+            if (!d.effectiveFrom) throw new Error('Date d\'effet requise');
+            if (Object.values(d.values).some(v => typeof v === 'number' && isNaN(v))) throw new Error('Valeurs invalides');
+            app.ruleDraft = d;
+            app.sim = { data: d, rows: Projection.simulateRule(app.store.events, d, app.today) }; render();
+          }) }, 'Simuler l\'impact'),
+          app.sim ? h('button', { class: 'primary', onclick: guard(async () => {
+            // On applique exactement ce qui a été simulé, complété par le motif saisi depuis
+            const d = Object.assign({}, app.sim.data, { reason: f.reason.value.trim(), label: f.label.value.trim() });
+            if (!d.reason) throw new Error('Un motif est requis');
+            app.store.append('rule.set', 'rule', d, d.reason); app.sim = null; app.ruleDraft = null; toast('Règles appliquées à partir du ' + Dates.fr(d.effectiveFrom));
+          }) }, 'Appliquer ces règles') : null),
+        app.sim ? h('div', { style: 'margin-top:14px' }, h('h2', null, 'Impact simulé (à partir du ' + Dates.fr(app.sim.data.effectiveFrom) + ')'),
+          table(['Mat.', 'Salarié', { t: 'Écart solde à ce jour', n: true }, { t: 'Écart fin d\'année', n: true }, { t: 'Nouveau solde', n: true }], app.sim.rows.map(r => h('tr', null, h('td', null, r.matricule), h('td', null, r.name), h('td', { class: 'n ' + (r.deltaAjd < 0 ? 'neg' : r.deltaAjd > 0 ? 'pos' : 'muted') }, r.deltaAjd ? signed(r.deltaAjd) : '0'), h('td', { class: 'n' }, r.deltaYearEnd ? signed(r.deltaYearEnd) : '0'), h('td', { class: 'n' }, fmt(r.soldeAjdAfter))))),
+          h('p', { class: 'muted' }, 'Aucune donnée n\'est modifiée tant que vous n\'avez pas cliqué sur « Appliquer ».')) : null),
+      h('div', { class: 'card' }, h('h2', null, 'Jours fériés'),
+        h('p', { class: 'muted' }, 'À mettre à jour chaque début d\'année : les fêtes religieuses suivent le calendrier hijri et varient d\'une année à l\'autre.'),
+        h('div', { class: 'row' }, field('Date', hf.date), field('Libellé', hf.label), h('div', null, h('button', { onclick: guard(async () => { if (!hf.date.value) throw new Error('Date requise'); app.store.append('holiday.set', hf.date.value, { label: hf.label.value.trim(), kind: 'manual' }, 'Férié ajouté'); toast('Jour férié ajouté'); }) }, 'Ajouter'))),
+        hols.length ? h('details', { open: false }, h('summary', null, hols.length + ' jour(s) férié(s) enregistré(s)'),
+          table(['Date', 'Libellé', ''], hols.map(d => h('tr', null, h('td', null, Dates.fr(d)), h('td', null, st.holidays.get(d)), h('td', { class: 'n' }, h('button', { class: 'small danger', onclick: () => app.store.append('holiday.del', d, {}, 'Férié supprimé') }, 'Supprimer')))))) : null));
+  }
+
+  // ---------- journal ----------
+  function viewJournal() {
+    const st = app.store.state();
+    const q = h('input', { id: 'jfilter', placeholder: 'Filtrer (nom, type, motif…)', value: app.filter, oninput: e => { app.filter = e.target.value; render(); } });
+    const rows = st.log.slice().reverse().filter(l => !app.filter || (l.text + ' ' + l.reason + ' ' + l.author + ' ' + l.type).toLowerCase().includes(app.filter.toLowerCase())).slice(0, 400);
+    return h('div', null, h('h1', null, 'Journal d\'audit'), h('p', { class: 'sub' }, st.log.length + ' événement(s) · rien n\'est jamais effacé : une correction ajoute une ligne.'),
+      h('div', { class: 'card' }, q, h('div', { style: 'margin-top:12px' }, table(['Date', 'Par', 'Événement', 'Motif'], rows.map(l => h('tr', null, h('td', { class: 'n' }, l.ts.slice(0, 16).replace('T', ' ')), h('td', null, l.author || l.device), h('td', null, l.text), h('td', { class: 'muted' }, l.reason)))))));
+  }
+
+  // ---------- paramètres : apparence, appareil, sauvegarde ----------
+  function lsGet(k) { try { return localStorage.getItem(k) || ''; } catch (e) { return ''; } }
+  function lsSet(k, v) { try { localStorage.setItem(k, v); } catch (e) { /* ignoré */ } }
+  const SCOPES = ['https://www.googleapis.com/auth/drive.file', 'https://www.googleapis.com/auth/spreadsheets.readonly'];
+
+  function savedTheme() {
+    const t = app.store && app.store.meta.theme;
+    return Theme.sanitize(t || { name: Theme.DEFAULT_NAME, colors: Theme.PRESETS[Theme.DEFAULT_NAME].colors });
+  }
+  const sameTheme = (a, b) => JSON.stringify(a.colors) === JSON.stringify(b.colors);
+
+  async function doSync(silent) {
+    if (!app.vault || !app.backend) throw new Error('Connectez-vous à Google et déverrouillez le coffre');
+    if (app.syncing) return;
+    app.syncing = true;
+    try {
+      const r = await Sync.sync(app.store, app.backend, app.vault);
+      app.store.meta.lastBackup = new Date().toISOString(); await app.store.saveMeta();
+      if (!silent) toast('Synchronisé : ' + r.pulled + ' reçu(s), ' + r.pushed + ' envoyé(s)');
+    } finally { app.syncing = false; safeRender(); }
+  }
+
+  function themeCard() {
+    if (!app.themeDraft) app.themeDraft = JSON.parse(JSON.stringify(savedTheme()));
+    const d = app.themeDraft;
+    const saved = savedTheme();
+    const warnBox = h('div', null);
+    const dirtyChip = h('span', { class: 'chip lock', hidden: sameTheme(d, saved) }, 'modifications non enregistrées');
+    const refresh = () => {
+      warnBox.innerHTML = '';
+      Theme.checks(d.colors).forEach(w => warnBox.appendChild(h('div', { class: 'alert' }, w)));
+      dirtyChip.hidden = sameTheme(d, saved);
+    };
+    const pickers = Theme.FIELDS.map(([k, l]) => {
+      const i = h('input', { type: 'color', value: d.colors[k], 'aria-label': l });
+      i.addEventListener('input', () => { d.colors[k] = i.value.toUpperCase(); d.name = 'custom'; Theme.apply(d); refresh(); });
+      return field(l, i);
+    });
+    refresh();
+    const preview = h('div', { class: 'theme-preview' },
+      h('div', { class: 'row', style: 'align-items:center' },
+        h('div', { class: 'actions', style: 'margin:0' }, h('button', { class: 'primary', type: 'button' }, 'Principal'), h('button', { type: 'button' }, 'Secondaire')),
+        h('div', null, bySwitch('Option active', true, () => {}), bySwitch('Option inactive', false, () => {})),
+        h('div', null, h('div', { class: 'meta', style: 'display:flex;justify-content:space-between' }, h('span', null, 'Progression'), h('b', null, '84%')), h('div', { class: 'progress' }, h('i', { style: 'width:84%' }))),
+        h('div', null, h('span', { class: 'pill-chip' }, 'Badge'), ' ', h('span', { class: 'pill-chip bad' }, 'Alerte'), ' ', h('span', { class: 'chip lock' }, 'Attention'))),
+      h('div', { class: 'row', style: 'margin-top:12px;align-items:center' },
+        seg([['a', 'Jour'], ['b', 'Semaine'], ['c', 'Mois']], 'a', () => {}, 'Exemple d\'onglets'),
+        h('div', { class: 'toast', style: 'display:block' }, 'Notification — exemple'),
+        h('div', { class: 'tile grad', style: 'min-height:0;padding:10px 14px' }, h('div', null, h('div', { class: 'lbl' }, 'Carte en dégradé'), h('div', { class: 'val' }, '540')))));
+    return h('div', { class: 'card' }, h('h2', null, 'Apparence ', dirtyChip),
+      h('p', { class: 'muted' }, 'Choisissez un préréglage ou ajustez chaque couleur : l\'aperçu est immédiat. Le thème n\'est conservé qu\'après « Enregistrer le thème ».'),
+      seg(Object.keys(Theme.PRESETS).map(k => [k, Theme.PRESETS[k].label]), d.name, k => { app.themeDraft = { name: k, colors: Object.assign({}, Theme.PRESETS[k].colors) }; Theme.apply(app.themeDraft); render(); }, 'Préréglages'),
+      h('div', { class: 'row', style: 'margin-top:8px' }, pickers),
+      warnBox,
+      h('div', { class: 'actions' },
+        h('button', { class: 'primary', onclick: guard(async () => {
+          const th = Theme.sanitize(d); app.store.meta.theme = th; Theme.saveLocal(th); await app.store.saveMeta();
+          app.themeDraft = JSON.parse(JSON.stringify(th)); toast('Thème enregistré'); render();
+        }) }, 'Enregistrer le thème'),
+        h('button', { onclick: () => { app.themeDraft = JSON.parse(JSON.stringify(saved)); Theme.apply(saved); render(); } }, 'Annuler les modifications'),
+        h('button', { onclick: () => { app.themeDraft = { name: Theme.DEFAULT_NAME, colors: Object.assign({}, Theme.PRESETS[Theme.DEFAULT_NAME].colors) }; Theme.apply(app.themeDraft); render(); } }, 'Revenir à Olive')),
+      h('h2', { style: 'margin:18px 0 8px' }, 'Aperçu'), preview);
+  }
+
+  function viewSettings() {
+    const m = app.store.meta;
+    const f = {
+      author: h('input', { value: m.author || '', placeholder: 'Votre nom (apparaît dans le journal)' }),
+      client: h('input', { value: lsGet('rh.clientId'), placeholder: 'xxxx.apps.googleusercontent.com' }),
+      pass: h('input', { type: 'password', placeholder: 'Phrase secrète du coffre', autocomplete: 'off' })
+    };
+    const unsent = app.store.unpushed().length;
+    const file = h('input', { type: 'file', accept: '.json' });
+    const age = lastBackupAge();
+    return h('div', null, h('h1', null, 'Paramètres'),
+      h('p', { class: 'sub' }, 'Apparence, identité de cet appareil et sauvegardes. Le suivi se fait dans le portail ; Google Drive sert de sauvegarde ou pour changer d\'appareil.'),
+      themeCard(),
+      h('div', { class: 'card' }, h('h2', null, 'Cet appareil'),
+        h('div', { class: 'row' }, field('Auteur', f.author), h('div', null, h('button', { onclick: guard(async () => { m.author = f.author.value.trim(); await app.store.saveMeta(); toast('Enregistré'); render(); }) }, 'Enregistrer'))),
+        h('p', { class: 'muted' }, 'Appareil ' + app.store.deviceId + ' · ' + app.store.events.length + ' événements · ' + unsent + ' non envoyé(s) vers Drive · dernière sauvegarde : ' + (m.lastBackup ? Dates.fr(m.lastBackup.slice(0, 10)) + (age ? ' (il y a ' + age + ' j)' : '') : 'jamais'))),
+      h('div', { class: 'card' }, h('h2', null, 'Sauvegarde sur Google Drive'),
+        app.vault ? h('div', { class: 'alert ok' }, 'Connecté et coffre déverrouillé.') : h('p', { class: 'muted' }, 'Facultatif. Étape 1 : identifiant client OAuth (voir le README). Étape 2 : se connecter. Étape 3 : phrase secrète (première fois : elle est créée ; ensuite : elle est vérifiée). Perdue, elle ne peut pas être récupérée.'),
+        h('div', { class: 'row' }, field('Identifiant client Google', f.client), field('Phrase secrète', f.pass)),
+        bySwitch('Synchroniser automatiquement après chaque modification (désactivé par défaut)', !!m.autoSync, async v => { m.autoSync = v; await app.store.saveMeta(); }),
+        h('div', { class: 'actions' },
+          h('button', { class: 'primary', onclick: guard(async () => {
+            const cid = f.client.value.trim();
+            if (!cid) throw new Error('Identifiant client Google requis');
+            if (!f.pass.value) throw new Error('Phrase secrète requise');
+            lsSet('rh.clientId', cid);
+            app.auth = Sync.createGoogleAuth(cid, SCOPES);
+            await app.auth.getToken(true);
+            app.backend = new Sync.DriveBackend(() => app.auth.getToken(false));
+            app.vault = await Sync.openVault(app.backend, window.Vault.Vault, f.pass.value);
+            toast('Connecté'); await doSync(false);
+          }) }, app.vault ? 'Reconnecter' : 'Se connecter et déverrouiller'),
+          h('button', { onclick: guard(() => doSync(false)), disabled: !app.vault }, 'Sauvegarder / synchroniser maintenant'))),
+      h('div', { class: 'card' }, h('h2', null, 'Sauvegarde manuelle'),
+        h('p', { class: 'muted' }, 'Export de tout le journal en un fichier (non chiffré : à conserver en lieu sûr, par exemple dans votre dossier Drive). L\'import fusionne sans doublon.'),
+        h('div', { class: 'actions' }, h('button', { class: 'primary', onclick: exportJournal }, 'Exporter le journal')),
+        h('div', { class: 'row', style: 'margin-top:12px' }, file, h('div', null, h('button', { onclick: guard(async () => {
+          if (!file.files.length) throw new Error('Choisissez un fichier JSON');
+          const ev = JSON.parse(await readFile(file.files[0]));
+          if (!Array.isArray(ev)) throw new Error('Format invalide');
+          toast(app.store.merge(ev).length + ' événement(s) ajouté(s)');
+        }) }, 'Importer une sauvegarde')))),
+      h('div', { class: 'card' }, h('h2', null, 'Notifications'),
+        m.notifications.length ? m.notifications.map(n => h('div', { class: 'alert' + (n.read ? '' : ' bad') }, Dates.fr(n.ts.slice(0, 10)) + ' — ' + n.text)) : h('div', { class: 'muted' }, 'Aucune notification.'),
+        m.notifications.length ? h('div', { class: 'actions' }, h('button', { class: 'small', onclick: () => { m.notifications.forEach(n => { n.read = true; }); app.store.saveMeta(); render(); } }, 'Tout marquer comme lu')) : null));
+  }
+
+  // Un rafraîchissement venu de la synchro ne doit jamais effacer un formulaire en cours de saisie
+  function formFocused() {
+    const a = document.activeElement;
+    return !!(a && document.getElementById('main').contains(a) && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName));
+  }
+  function safeRender() {
+    if (formFocused()) { app.pendingRender = true; return; }
+    app.pendingRender = false; render();
+  }
+
+  // ---------- démarrage ----------
+  async function boot() {
+    const p = window.indexedDB ? new window.IdbPersistence() : new MemoryPersistence();
+    try { app.store = await Store.open(p); }
+    catch (e) { console.error(e); toast('Stockage local indisponible : les données ne seront pas conservées', true); app.store = await Store.open(new MemoryPersistence()); }
+    if (app.store.meta.theme) { const th = Theme.sanitize(app.store.meta.theme); Theme.apply(th); Theme.saveLocal(th); }
+    let timer = null;
+    app.store.onChange(() => {
+      if (app.syncing) safeRender(); else render();
+      if (app.vault && app.store.meta.autoSync && !app.syncing) { clearTimeout(timer); timer = setTimeout(() => doSync(true).catch(e => toast('Synchro : ' + e.message, true)), 4000); }
+    });
+    window.addEventListener('hashchange', () => {
+      if (app.keepAbsForm) app.keepAbsForm = false; else app.absForm = null;
+      app.newEmp = false; app.editEmp = false; render();
+    });
+    document.getElementById('main').addEventListener('focusout', () => {
+      setTimeout(() => { if (app.pendingRender && !formFocused()) safeRender(); }, 0);
+    });
+    const si = document.getElementById('search');
+    const doSearch = () => { app.q = si.value; if (route().name !== 'employees') go('employees'); else render(); };
+    si.addEventListener('input', doSearch);
+    si.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); doSearch(); } });
+    document.getElementById('searchBtn').addEventListener('click', doSearch);
+    document.getElementById('bell').addEventListener('click', () => go('home'));
+    window.__app = app;
+    render();
+  }
+  boot();
+})();

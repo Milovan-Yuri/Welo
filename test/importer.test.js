@@ -1,0 +1,164 @@
+const assert = require('assert');
+const Dates = require('../js/dates');
+const Sheets = require('../js/sheets');
+const Importer = require('../js/importer');
+const P = require('../js/projection');
+const { Store, MemoryPersistence } = require('../js/store');
+
+let n = 0;
+const t = async (name, fn) => { await fn(); n++; console.log('ok  -', name); };
+const TODAY = Dates.utc(2026, 10, 18);
+
+// --- Données synthétiques au format de vos feuilles (noms volontairement différents d'un onglet à l'autre)
+const LISTE = [
+  'Matricule,Employé,Date d\'entrée,Ancienneté',
+  '1,Abdelhamid BOUNNA,09/12/2013,12', '8,Ikram SKIRI,20/04/2015,11', '24,Zakariaa AMAD,05/02/2024,2',
+  '31,Badr SINNI,07/04/2026,0', '34,Salma Ait Nassir,19/11/2026,#NUM!'
+].join('\n');
+const HDR = ['', '', '', 'Nbre', 'Reliquat 2018', '2019', 'Reliquat 2019', '2020', 'Reliquat 2020', '2021', 'Reliquat 2021', '2022', 'Reliquat 2022', '2023', 'Reliquat 2023'].join(',');
+const RELIQ = '\n\n\n' + HDR + '\n' + [
+  ['', 'HAMID BOUNNA', '09/12/2013', '"19,5"', '26', '26', '"19,5"', '16', '"21,5"', '9', '32', '19', '"32,5"', '18', '34'].join(','),
+  ['', 'IKRAME SKIRI', '20/04/2015', '18', '5', '5', '5', '5', '5', '0', '12', '10', '"12,5"', '5', '27'].join(',')
+].join('\n');
+
+function cal(year, rows) {
+  const days = [];
+  for (let t = Date.UTC(year, 0, 1); t <= Date.UTC(year, 11, 31); t += 86400000) {
+    const d = new Date(t);
+    days.push(String(d.getUTCDate()).padStart(2, '0') + '/' + String(d.getUTCMonth() + 1).padStart(2, '0') + '/' + year);
+  }
+  const L = [['NOM', 'DATE EMBAUCHE', ...days.map(() => '')].join(','), ['17/11/2026', '', ...days.map(() => '')].join(','), ['', '', ...days].join(',')];
+  for (const [name, hire, marks] of rows) L.push([name, hire, ...days.map(d => marks[d] || '')].join(','));
+  return L.join('\n');
+}
+const mk = (y, m, d, k, code) => { const o = {}; for (let i = 0; i < k; i++) o[String(d + i).padStart(2, '0') + '/' + String(m).padStart(2, '0') + '/' + y] = code || 'C'; return o; };
+
+const CSV = {
+  c2025: cal(2025, [['HAMID BOUNNA', '09/12/2013', Object.assign(mk(2025, 3, 3, 5), { '14/04/2025': 'A', '01/01/2025': 'F', '12/04/2025': 'C' })], ['IKRAME SKIRI', '20/04/2015', mk(2025, 7, 7, 5)]]),
+  c2026: cal(2026, [['HAMID BOUNNA', '09/12/2013', mk(2026, 3, 2, 3)], ['IKRAME SKIRI', '20/04/2015', {}], ['Badr Sinni', '', Object.assign(mk(2026, 2, 2, 2), mk(2026, 6, 1, 2))]])
+};
+
+const sources = () => ({
+  list: Sheets.parseListe(LISTE), reliq: Sheets.parseReliquats(RELIQ),
+  calendars: [Sheets.parseCalendar(CSV.c2025), Sheets.parseCalendar(CSV.c2026)]
+});
+const fresh = async () => Store.open(new MemoryPersistence());
+const apply = (store, p) => store.appendMany(p.events);
+
+(async () => {
+  await t('détection automatique du rôle de chaque fichier', async () => {
+    const Csv = require('../js/csv');
+    assert.strictEqual(Sheets.detect(Csv.parse(LISTE)).role, 'list');
+    assert.strictEqual(Sheets.detect(Csv.parse(RELIQ)).role, 'reliq');
+    const c = Sheets.detect(Csv.parse(CSV.c2025));
+    assert.deepStrictEqual([c.role, c.year], ['calendar', 2025]);
+    assert.strictEqual(Sheets.detect(Csv.parse('a,b\n1,2')).role, 'unknown');
+  });
+
+  await t('premier import : salariés, reliquats de départ, congés lundi-vendredi, fériés', async () => {
+    const s = await fresh();
+    const p = Importer.plan(sources(), s.state(), TODAY);
+    apply(s, p);
+    const st = s.state();
+    assert.strictEqual(st.employees.size, 5);
+    assert.strictEqual(st.employees.get('emp-1').name, 'Abdelhamid BOUNNA'); // nom de la liste
+    assert.strictEqual(st.openings.get('emp-1').days, 32.5);
+    assert.strictEqual(st.openings.get('emp-8').days, 12.5);
+    assert.ok(!st.openings.has('emp-31')); // Badr : entré en 2026, pas de reliquat
+    // Hamid 2025 : 5 C en semaine (3-7 mars) ; le C du samedi 12/04 n'est pas compté
+    const r25 = P.yearRows(st, 'emp-1', TODAY).rows.find(r => r.year === 2025);
+    assert.strictEqual(r25.pris, 5);
+    assert.ok(p.report.warnings.some(w => /week-end/.test(w)));
+    assert.deepStrictEqual(p.report.ignored, { A: 1, D: 0 });
+    assert.ok(st.holidays.has('2025-01-01'));
+  });
+
+  await t('Badr : entré en 2026, rien avant ; Salma : pas encore entrée', async () => {
+    const s = await fresh();
+    apply(s, Importer.plan(sources(), s.state(), TODAY));
+    const b = P.yearRows(s.state(), 'emp-31', TODAY);
+    assert.deepStrictEqual(b.rows.slice(0, 3).map(r => r.started), [false, false, false]);
+    assert.strictEqual(b.current.pris, 2); // les 2 « C » de février précèdent son entrée (07/04) : ignorés
+    const p = Importer.plan(sources(), P.reduce([]), TODAY);
+    assert.ok(p.report.warnings.some(w => /Badr/.test(w) && /avant la date d'entrée/.test(w)));
+    const salma = P.yearRows(s.state(), 'emp-34', TODAY).current;
+    assert.strictEqual(salma.acquis, 0); // novembre 2026 : entrée le 19/11, après aujourd'hui (18/11) → mois pas encore compté
+  });
+
+  await t('rejouer le même import ne change rien (idempotent)', async () => {
+    const s = await fresh();
+    apply(s, Importer.plan(sources(), s.state(), TODAY));
+    const again = Importer.plan(sources(), s.state(), TODAY);
+    assert.strictEqual(again.changes, 0);
+    assert.strictEqual(again.events.length, 0);
+  });
+
+  await t('nouveau congé dans la feuille : seul le nouveau est ajouté', async () => {
+    const s = await fresh();
+    apply(s, Importer.plan(sources(), s.state(), TODAY));
+    const src = sources();
+    src.calendars[1] = Sheets.parseCalendar(cal(2026, [['HAMID BOUNNA', '09/12/2013', Object.assign(mk(2026, 3, 2, 3), mk(2026, 9, 7, 2))], ['IKRAME SKIRI', '20/04/2015', {}], ['Badr Sinni', '', Object.assign(mk(2026, 2, 2, 2), mk(2026, 6, 1, 2))]]));
+    const p = Importer.plan(src, s.state(), TODAY);
+    assert.strictEqual(p.report.addedAbsences.length, 1);
+    assert.ok(/Hamid|HAMID|BOUNNA/i.test(p.report.addedAbsences[0]));
+  });
+
+  await t('congé retiré de la feuille : retiré du portail s\'il n\'a pas été corrigé à la main', async () => {
+    const s = await fresh();
+    apply(s, Importer.plan(sources(), s.state(), TODAY));
+    const src = sources();
+    src.calendars[0] = Sheets.parseCalendar(cal(2025, [['HAMID BOUNNA', '09/12/2013', {}], ['IKRAME SKIRI', '20/04/2015', mk(2025, 7, 7, 5)]]));
+    const p = Importer.plan(src, s.state(), TODAY);
+    assert.strictEqual(p.report.removedAbsences.length, 1);
+    apply(s, p);
+    assert.strictEqual(P.yearRows(s.state(), 'emp-1', TODAY).rows.find(r => r.year === 2025).pris, 0);
+  });
+
+  await t('correction manuelle protégée : un import ne l\'écrase pas, il la signale', async () => {
+    const s = await fresh();
+    apply(s, Importer.plan(sources(), s.state(), TODAY));
+    // L'utilisateur corrige à la main le reliquat de départ et modifie une absence importée
+    s.append('opening.set', 'emp-1', { asOf: '2022-12-31', days: 30, source: 'manual' }, 'Correction suite à vérification');
+    const absId = Array.from(s.state().absences.values()).find(a => a.empId === 'emp-1' && a.start === '2025-03-03').id;
+    s.append('absence.set', absId, { locked: true, note: 'Corrigé : 4 jours' }, 'Erreur de saisie');
+    const src = sources();
+    src.calendars[0] = Sheets.parseCalendar(cal(2025, [['HAMID BOUNNA', '09/12/2013', {}], ['IKRAME SKIRI', '20/04/2015', mk(2025, 7, 7, 5)]]));
+    const p = Importer.plan(src, s.state(), TODAY);
+    assert.ok(p.report.conflicts.some(c => /reliquat de départ corrigé/.test(c)));
+    assert.ok(p.report.conflicts.some(c => /modifiée dans le portail/.test(c)));
+    assert.strictEqual(p.report.removedAbsences.length, 0);
+    apply(s, p);
+    assert.strictEqual(s.state().openings.get('emp-1').days, 30);
+    assert.strictEqual(s.state().absences.get(absId).status, 'valide');
+  });
+
+  await t('absence annulée dans le portail : pas ré-ajoutée par un import', async () => {
+    const s = await fresh();
+    apply(s, Importer.plan(sources(), s.state(), TODAY));
+    const abs = Array.from(s.state().absences.values()).find(a => a.empId === 'emp-8' && a.start === '2025-07-07');
+    s.append('absence.cancel', abs.id, {}, 'Congé annulé par le salarié');
+    const p = Importer.plan(sources(), s.state(), TODAY);
+    assert.strictEqual(p.report.addedAbsences.length, 0);
+    assert.ok(p.report.conflicts.some(c => /annulé dans le portail/.test(c)));
+  });
+
+  await t('liste modifiée (nouveau nom) : mise à jour sauf fiche verrouillée', async () => {
+    const s = await fresh();
+    apply(s, Importer.plan(sources(), s.state(), TODAY));
+    const src = sources();
+    src.list = Sheets.parseListe(LISTE.replace('Ikram SKIRI', 'Ikrame SKIRI'));
+    let p = Importer.plan(src, s.state(), TODAY);
+    assert.strictEqual(p.report.changedEmployees.length, 1);
+    s.append('employee.set', 'emp-8', { name: 'Ikrame Skiri (corrigé)', locked: true });
+    p = Importer.plan(src, s.state(), TODAY);
+    assert.strictEqual(p.report.changedEmployees.length, 0);
+    assert.ok(p.report.conflicts.some(c => /fiche modifiée/.test(c)));
+  });
+
+  await t('liste absente : import refusé avec un message clair', async () => {
+    const s = await fresh();
+    assert.throws(() => Importer.plan({ calendars: sources().calendars }, s.state(), TODAY), /Liste du personnel/);
+  });
+
+  console.log('\n' + n + ' tests passés');
+})().catch(e => { console.error('ECHEC', e); process.exit(1); });

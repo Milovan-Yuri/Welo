@@ -1,0 +1,237 @@
+// Parcours complet dans Chromium : import réel de CSV, saisie, règles, journal, calendrier.
+// Usage : node test/ui.test.js <url> <dossier-captures>
+const fs = require('fs');
+const path = require('path');
+const assert = require('assert');
+const { chromium } = require('playwright');
+
+const URL_ = process.argv[2] || 'http://localhost:8765/index.html';
+const SHOTS = process.argv[3] || '/home/claude/shots';
+fs.mkdirSync(SHOTS, { recursive: true });
+const FIX = fs.mkdtempSync('/home/claude/fixtures-');
+
+const LISTE = ['Matricule,Employé,Date d\'entrée,Ancienneté', '34,Salma Ait Nassir,19/12/2026,#NUM!', '1,Abdelhamid BOUNNA,09/12/2013,12', '8,Ikram SKIRI,20/04/2015,11',
+  '24,Zakariaa AMAD,05/02/2024,2', '31,Badr SINNI,07/04/2026,0'].join('\n');
+const HDR = ['', '', '', 'Nbre', 'Reliquat 2018', '2019', 'Reliquat 2019', '2020', 'Reliquat 2020', '2021', 'Reliquat 2021', '2022', 'Reliquat 2022', '2023', 'Reliquat 2023'].join(',');
+const RELIQ = '\n\n\n' + HDR + '\n' + [
+  ['', 'HAMID BOUNNA', '09/12/2013', '"19,5"', '26', '26', '"19,5"', '16', '"21,5"', '9', '32', '19', '"32,5"', '18', '34'].join(','),
+  ['', 'IKRAME SKIRI', '20/04/2015', '18', '5', '5', '5', '5', '5', '0', '12', '10', '"12,5"', '5', '27'].join(',')].join('\n');
+function cal(year, rows) {
+  const days = [];
+  for (let t = Date.UTC(year, 0, 1); t <= Date.UTC(year, 11, 31); t += 86400000) { const d = new Date(t); days.push(String(d.getUTCDate()).padStart(2, '0') + '/' + String(d.getUTCMonth() + 1).padStart(2, '0') + '/' + year); }
+  const L = [['NOM', 'DATE EMBAUCHE', ...days.map(() => '')].join(','), ['x', '', ...days.map(() => '')].join(','), ['', '', ...days].join(',')];
+  for (const [n, h, marks] of rows) L.push([n, h, ...days.map(d => marks[d] || '')].join(','));
+  return L.join('\n');
+}
+const mk = (y, m, d, k) => { const o = {}; for (let i = 0; i < k; i++) o[String(d + i).padStart(2, '0') + '/' + String(m).padStart(2, '0') + '/' + y] = 'C'; return o; };
+fs.writeFileSync(path.join(FIX, 'liste.csv'), LISTE);
+fs.writeFileSync(path.join(FIX, 'reliq.csv'), RELIQ);
+fs.writeFileSync(path.join(FIX, 'cal2025.csv'), cal(2025, [['HAMID BOUNNA', '09/12/2013', Object.assign(mk(2025, 3, 3, 5), { '01/01/2025': 'F' })], ['IKRAME SKIRI', '20/04/2015', mk(2025, 7, 7, 5)]]));
+fs.writeFileSync(path.join(FIX, 'cal2026.csv'), cal(2026, [['HAMID BOUNNA', '09/12/2013', Object.assign(mk(2026, 3, 2, 3), mk(2026, 12, 14, 3))], ['IKRAME SKIRI', '20/04/2015', mk(2026, 12, 7, 2)], ['Badr Sinni', '', mk(2026, 6, 1, 2)]]));
+
+let n = 0;
+const ok = m => { n++; console.log('ok  -', m); };
+
+(async () => {
+  const browser = await chromium.launch();
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 860 }, deviceScaleFactor: 1 });
+  const page = await ctx.newPage();
+  const errors = [];
+  page.on('pageerror', e => errors.push('pageerror: ' + e.message));
+  page.on('console', m => {
+    if (m.type() !== 'error') return;
+    if (/fonts\.(googleapis|gstatic)\.com/.test(m.location().url || '')) return; // police facultative, sandbox hors ligne
+    errors.push('console: ' + m.text());
+  });
+  page.on('dialog', d => d.accept(d.type() === 'prompt' ? 'Motif de test' : undefined));
+
+  await page.goto(URL_);
+  await page.waitForSelector('#main .card, #main .tile');
+  assert.ok((await page.textContent('#main')).includes('Pour démarrer'));
+  await page.screenshot({ path: path.join(SHOTS, '01-accueil-vide.png') });
+  ok('accueil vide : invitation à importer');
+
+  // --- Import via l'écran
+  await page.click('#nav a[href="#/import"]');
+  await page.setInputFiles('input[type=file]', ['liste.csv', 'reliq.csv', 'cal2025.csv', 'cal2026.csv'].map(f => path.join(FIX, f)));
+  await page.click('text=Lire les fichiers');
+  await page.waitForSelector('text=✓ Liste du personnel');
+  assert.ok((await page.textContent('#main')).includes('Calendriers : 2025, 2026'));
+  await page.click('button:has-text("Analyser")');
+  await page.waitForSelector('text=Absences à ajouter');
+  await page.screenshot({ path: path.join(SHOTS, '02-import-analyse.png'), fullPage: true });
+  await page.click('text=Appliquer l\'import');
+  await page.waitForURL('**#/employees');
+  ok('import : analyse puis application depuis des CSV');
+
+  // --- Liste triée par matricule, Badr démarre en 2026
+  const rows = await page.$$eval('#main tbody tr', trs => trs.map(t => t.innerText.replace(/\s+/g, ' ').trim()));
+  assert.deepStrictEqual(rows.map(r => r.split(' ')[0]), ['1', '8', '24', '31', '34']);
+  const badr = rows.find(r => r.startsWith('31'));
+  assert.ok(/—\s*—\s*—/.test(badr) || (badr.match(/—/g) || []).length >= 3, badr);
+  assert.ok(rows.find(r => r.startsWith('34')).includes('pas encore entré'));
+  await page.screenshot({ path: path.join(SHOTS, '03-salaries.png') });
+  ok('liste triée par matricule ; Badr sans 2023-2025 ; Salma « pas encore entré »');
+
+  // --- Fiche + ajout d'une absence manuelle avec chevauchement et demi-journée
+  await page.click('tr:has-text("Abdelhamid")');
+  await page.waitForSelector('h1:has-text("Abdelhamid")');
+  const soldeAvant = await page.textContent('.grid .kpi:first-child b');
+  await page.click('button:has-text("+ Absence")');
+  await page.fill('input[type=date] >> nth=0', '2026-06-08');
+  await page.fill('input[type=date] >> nth=1', '2026-06-10');
+  await page.check('label:has-text("premier jour") input');
+  assert.ok((await page.textContent('.card:has(h2:has-text("Ajouter une absence"))')).includes('2,5 jour(s)'));
+  await page.click('button:has-text("Enregistrer")');
+  await page.waitForSelector('.toast');
+  const soldeApres = await page.textContent('.grid .kpi:first-child b');
+  assert.notStrictEqual(soldeAvant, soldeApres);
+  ok('absence manuelle avec demi-journée : 2,5 j décomptés, solde mis à jour (' + soldeAvant + ' → ' + soldeApres + ')');
+
+  // --- Correction de l'ajustement sans motif refusée, puis avec motif
+  await page.fill('input[placeholder="ex. +2 ou -1,5"]', '2');
+  await page.click('button:has-text("Ajouter un ajustement")');
+  await page.waitForSelector('.toast.bad');
+  assert.ok((await page.textContent('.toast.bad')).includes('motif'));
+  await page.fill('.card:has(h2:has-text("Corrections du solde")) >> input[placeholder="Motif (obligatoire)"] >> nth=1', 'Régularisation 2025');
+  await page.click('button:has-text("Ajouter un ajustement")');
+  await page.waitForSelector('td:has-text("Régularisation 2025")');
+  await page.screenshot({ path: path.join(SHOTS, '04-fiche.png'), fullPage: true });
+  ok('ajustement : refusé sans motif, accepté avec motif, visible au grand livre');
+
+  // --- Modifier une absence importée la verrouille ; ré-import la signale
+  await page.click('tr:has-text("import") >> button:has-text("Modifier") >> nth=0');
+  await page.fill('input[placeholder="Motif de la modification (obligatoire)"]', 'Erreur de saisie dans la feuille');
+  await page.click('.card:has(h2:has-text("Modifier l\'absence")) >> button:has-text("Enregistrer")');
+  await page.waitForSelector('.chip.lock:has-text("corrigé")');
+  ok('absence importée modifiée : marquée « corrigé »');
+
+  // --- Règles : simulation puis application
+  await page.click('#nav a[href="#/rules"]');
+  await page.selectOption('select >> nth=0', 'january');
+  await page.click('button:has-text("Simuler l\'impact")');
+  await page.waitForSelector('text=Impact simulé');
+  assert.strictEqual(await page.inputValue('select >> nth=0'), 'january'); // le choix survit à la simulation
+  await page.screenshot({ path: path.join(SHOTS, '05-regles-simulation.png'), fullPage: true });
+  await page.click('button:has-text("Appliquer ces règles")');
+  await page.waitForSelector('.toast.bad');
+  assert.ok((await page.textContent('.toast.bad')).includes('motif'));
+  await page.fill('input[placeholder="Motif du changement (obligatoire)"]', 'Test de changement de méthode');
+  await page.click('button:has-text("Simuler l\'impact")');
+  await page.click('button:has-text("Appliquer ces règles")');
+  await page.waitForSelector('td:has-text("Test de changement de méthode")');
+  assert.ok((await page.textContent('#main')).includes('ancienneté : Au 1er janvier'), 'la méthode appliquée n\'est pas celle simulée');
+  ok('règles : simulation, refus sans motif, application et historique');
+
+  // --- Journal
+  await page.click('#nav a[href="#/journal"]');
+  await page.waitForSelector('h1:has-text("Journal d")');
+  const journal = await page.textContent('#main');
+  for (const s of ['Règles modifiées', 'Régularisation 2025', 'Import :']) assert.ok(journal.includes(s), 'journal sans « ' + s + ' » :: ' + journal.replace(/\s+/g, ' ').slice(0, 900));
+  await page.fill('#jfilter', 'Règles');
+  assert.ok((await page.$$('#main tbody tr')).length >= 1);
+  await page.screenshot({ path: path.join(SHOTS, '06-journal.png') });
+  ok('journal : import, ajustement et changement de règle tracés ; filtre');
+
+  // --- Calendrier
+  await page.click('#nav a[href="#/calendar"]');
+  await page.waitForSelector('.cal td.name');
+  assert.strictEqual(await page.getAttribute('.seg button:has-text("Mois")', 'aria-pressed'), 'true');
+  await page.screenshot({ path: path.join(SHOTS, '07a-calendrier-mois.png'), fullPage: true });
+  await page.click('.seg button:has-text("Année")');
+  await page.waitForSelector('.cal.year th.mth');
+  assert.strictEqual((await page.$$('.cal.year th.mth')).length, 12);
+  assert.ok((await page.$$('.cal.year td.cp')).length >= 1, 'aucun congé affiché en vue année');
+  await page.click('button[aria-label="Précédent"]'); // 2025 : fériés et total de Hamid
+  await page.waitForSelector('.cal.year td.hol');
+  assert.ok((await page.getAttribute('.cal.year td.hol >> nth=0', 'title')) !== null);
+  const hamid = await page.$eval('.cal.year tr:has-text("Abdelhamid") td.tot', e => e.textContent.trim());
+  assert.strictEqual(hamid, '5', 'total CP 2025 de Hamid');
+  await page.screenshot({ path: path.join(SHOTS, '07b-calendrier-annee.png'), fullPage: true });
+  // clic sur un congé existant : ouvre sa modification
+  await page.click('.cal.year td.cp >> nth=0');
+  await page.waitForSelector('h2:has-text("Modifier l\'absence")');
+  ok('calendrier : vue mois, vue année (12 mois, fériés, total CP), clic sur un congé = modification');
+  // clic sur une case libre : ajout pré-rempli
+  await page.click('#nav a[href="#/calendar"]');
+  await page.waitForSelector('.cal td.name');
+  await page.click('.seg button:has-text("Mois")');
+  await page.waitForSelector('.cal.month td.free');
+  const dayTitle = await page.getAttribute('.cal.month td.free >> nth=0', 'title');
+  await page.click('.cal.month td.free >> nth=0');
+  await page.waitForSelector('h2:has-text("Ajouter une absence")');
+  const pre = await page.inputValue('input[type=date] >> nth=0');
+  assert.ok(/^\d{4}-\d{2}-\d{2}$/.test(pre) && dayTitle.includes(pre.split('-').reverse().join('/')), 'date non pré-remplie : ' + pre + ' / ' + dayTitle);
+  ok('calendrier : clic sur une case libre = ajout pré-rempli (' + pre + ')');
+
+  // --- Accueil avec données
+  await page.click('#nav a[href="#/home"]');
+  await page.waitForSelector('.tile');
+  assert.strictEqual((await page.$$('.tile')).length, 4);
+  assert.ok(await page.$('.chartbox svg path'), 'courbe absente');
+  assert.ok(await page.$('.gaugebox svg'), 'jauge absente');
+  assert.ok((await page.textContent('#main')).includes('Aucune sauvegarde'), 'rappel de sauvegarde absent');
+  await page.screenshot({ path: path.join(SHOTS, '08-accueil.png'), fullPage: true });
+  ok('accueil : tuiles, courbe, jauge et rappel de sauvegarde');
+
+  // --- Recherche d'un salarié depuis l'en-tête
+  await page.fill('#search', 'zak');
+  await page.waitForSelector('h1:has-text("Salariés")');
+  assert.strictEqual((await page.$$('#main tbody tr')).length, 1);
+  assert.ok((await page.textContent('#main tbody')).includes('Zakariaa'));
+  await page.click('button:has-text("Effacer")');
+  assert.strictEqual((await page.$$('#main tbody tr')).length, 5);
+  ok('recherche : filtre par nom depuis l\'en-tête');
+
+  // --- Thème : essai non enregistré, puis enregistré et conservé après rechargement
+  const accent = () => page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--accent').trim().toUpperCase());
+  assert.strictEqual(await accent(), '#556347');
+  await page.click('#nav a[href="#/settings"]');
+  await page.waitForSelector('h2:has-text("Apparence")');
+  await page.click('.seg button:has-text("Océan")');
+  assert.strictEqual(await accent(), '#2F5D73');
+  await page.screenshot({ path: path.join(SHOTS, '10-parametres-apparence.png'), fullPage: true });
+  await page.click('#nav a[href="#/home"]'); // quitter sans enregistrer : retour au thème enregistré
+  await page.waitForSelector('.chartbox'); // (l'aperçu du thème contient aussi une .tile)
+  assert.strictEqual(await accent(), '#556347', 'un thème non enregistré ne doit pas rester');
+  await page.click('#nav a[href="#/settings"]');
+  await page.click('.seg button:has-text("Océan")');
+  await page.evaluate(() => { const i = document.querySelector('input[aria-label="Couleur principale"]'); i.value = '#0f766e'; i.dispatchEvent(new Event('input', { bubbles: true })); });
+  assert.strictEqual(await accent(), '#0F766E');
+  assert.ok((await page.textContent('#main')).includes('modifications non enregistrées'));
+  await page.click('button:has-text("Enregistrer le thème")');
+  await page.waitForSelector('.toast:has-text("Thème enregistré")');
+  ok('thème : essai sans effet hors Paramètres ; couleur personnalisée enregistrée');
+
+  // --- Sauvegarde : l'export fait disparaître le rappel
+  const [dl] = await Promise.all([page.waitForEvent('download'), page.click('button:has-text("Exporter le journal")')]);
+  assert.ok(/^conges-journal-.*\.json$/.test(dl.suggestedFilename()));
+  await page.click('#nav a[href="#/home"]');
+  await page.waitForSelector('.chartbox');
+  assert.ok(!(await page.textContent('#main')).includes('Aucune sauvegarde'));
+  ok('sauvegarde : export du journal, rappel levé');
+
+  // --- Persistance locale : recharger la page conserve les données (IndexedDB)
+  await page.reload();
+  await page.waitForSelector('#main .card, #main .tile');
+  await page.click('#nav a[href="#/employees"]');
+  await page.waitForSelector('h1:has-text("Salariés")');
+  await page.waitForSelector('#main tbody tr');
+  assert.strictEqual((await page.$$('#main tbody tr')).length, 5);
+  assert.strictEqual(await accent(), '#0F766E', 'le thème enregistré doit survivre au rechargement');
+  ok('persistance locale : 5 salariés et thème personnalisé après rechargement');
+
+  // --- Mobile
+  await page.setViewportSize({ width: 390, height: 800 });
+  await page.click('#dock a[href="#/home"]');
+  await page.waitForSelector('.tile');
+  assert.ok(await page.isVisible('#dock') && !(await page.isVisible('#side')), 'dock mobile attendu');
+  await page.screenshot({ path: path.join(SHOTS, '09-mobile.png') });
+  const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
+  console.log('    (défilement horizontal en mobile :', overflow, ')');
+
+  assert.deepStrictEqual(errors, [], 'erreurs console : ' + errors.join(' | '));
+  ok('aucune erreur console / JavaScript');
+  await browser.close();
+  console.log('\n' + n + ' vérifications passées');
+})().catch(e => { console.error('ECHEC', e); process.exit(1); });

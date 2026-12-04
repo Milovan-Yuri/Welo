@@ -1,0 +1,257 @@
+(function (root, factory) {
+  if (typeof module === 'object' && module.exports) module.exports = factory(require('./dates'), require('./rules'));
+  else root.Projection = factory(root.Dates, root.Rules);
+})(typeof self !== 'undefined' ? self : this, function (Dates, Rules) {
+  'use strict';
+
+  // Types d'absence : seul le congé annuel (CP) est déduit du solde de congés.
+  const TYPES = {
+    CP: { label: 'Congé annuel', code: 'C', deducts: true },
+    MAL: { label: 'Maladie', code: 'M', deducts: false },
+    MAT: { label: 'Maternité', code: 'Mt', deducts: false },
+    PAT: { label: 'Paternité', code: 'P', deducts: false },
+    FAM: { label: 'Événement familial', code: 'E', deducts: false },
+    SSOL: { label: 'Sans solde', code: 'S', deducts: false },
+    REC: { label: 'Récupération', code: 'R', deducts: false },
+    ABS: { label: 'Absence injustifiée', code: 'A', deducts: false }
+  };
+
+  const DEFAULT_SETTINGS = {
+    startYear: 2023,
+    highBalance: 30,
+    sources: {
+      listSheetId: '1hFIj9nO2jtZb5lUh3072hLQz6BTHRBjTsFBYnPfYdso', listGid: '1271346036',
+      reliqSheetId: '1hFIj9nO2jtZb5lUh3072hLQz6BTHRBjTsFBYnPfYdso', reliqGid: '0',
+      calendarSheetId: '16sq8gbZCT0_jHjyHIGYPm8FtgG19BBN34pvZGYAJEw8',
+      calendarGids: { 2023: '1985389876', 2024: '809009214', 2025: '1132960758', 2026: '1510999297' }
+    }
+  };
+
+  function sortEvents(evs) {
+    return evs.slice().sort((a, b) => (a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  }
+
+  const sg = n => (n > 0 ? '+' : '') + String(Dates.round2(n)).replace('.', ',');
+
+  // Libellé lisible d'un événement (journal d'audit et notifications)
+  function label(e, st) {
+    const d = e.data || {};
+    const empName = id => (st && st.employees.get(id) ? st.employees.get(id).name : id);
+    switch (e.type) {
+      case 'employee.set': return 'Salarié « ' + (d.name || (st && st.employees.get(e.entityId) ? st.employees.get(e.entityId).name : e.entityId)) + ' » enregistré' + (d.hire ? ' (entrée ' + Dates.fr(d.hire) + ')' : '');
+      case 'absence.set':
+        if (d.status === 'annule') return 'Absence retirée — ' + empName(d.empId);
+        return (TYPES[d.type] ? TYPES[d.type].label : d.type) + ' ' + Dates.fr(d.start) + ' → ' + Dates.fr(d.end) + ' (' + (d.days != null ? String(d.days).replace('.', ',') : '?') + ' j) — ' + empName(d.empId);
+      case 'absence.cancel': return 'Absence annulée';
+      case 'adjustment.add': return 'Ajustement ' + sg(d.days) + ' j — ' + empName(d.empId) + ' : ' + (d.reason || '');
+      case 'adjustment.void': return 'Ajustement annulé';
+      case 'opening.set': return 'Reliquat de départ ' + String(d.days).replace('.', ',') + ' j au ' + Dates.fr(d.asOf) + ' — ' + empName(e.entityId);
+      case 'rule.set': return 'Règles modifiées à partir du ' + Dates.fr(d.effectiveFrom) + (d.label ? ' — ' + d.label : '');
+      case 'holiday.set': return 'Jour férié ' + Dates.fr(e.entityId) + (d.label ? ' : ' + d.label : '');
+      case 'holiday.del': return 'Jour férié supprimé ' + Dates.fr(e.entityId);
+      case 'settings.set': return 'Paramètres modifiés';
+      case 'import.run': return 'Import : ' + (d.summary || '');
+      default: return e.type;
+    }
+  }
+
+  function emptyState() {
+    return {
+      employees: new Map(), absences: new Map(), adjustments: new Map(), openings: new Map(),
+      holidays: new Map(), settings: JSON.parse(JSON.stringify(DEFAULT_SETTINGS)),
+      rules: [{ effectiveFrom: '1900-01-01', values: Rules.DEFAULT_RULES, label: 'Règles par défaut', base: true }],
+      log: []
+    };
+  }
+
+  function reduce(events) {
+    const st = emptyState();
+    for (const e of sortEvents(events)) {
+      const d = e.data || {};
+      switch (e.type) {
+        case 'employee.set': {
+          const prev = st.employees.get(e.entityId) || { id: e.entityId };
+          st.employees.set(e.entityId, Object.assign({}, prev, d, { id: e.entityId }));
+          break;
+        }
+        case 'absence.set': {
+          const prev = st.absences.get(e.entityId) || { id: e.entityId };
+          st.absences.set(e.entityId, Object.assign({}, prev, d, { id: e.entityId }));
+          break;
+        }
+        case 'absence.cancel': {
+          const a = st.absences.get(e.entityId);
+          if (a) st.absences.set(e.entityId, Object.assign({}, a, { cancelled: true, status: 'annule' }));
+          break;
+        }
+        case 'adjustment.add':
+          st.adjustments.set(e.entityId, Object.assign({ id: e.entityId }, d));
+          break;
+        case 'adjustment.void': {
+          const a = st.adjustments.get(e.entityId);
+          if (a) st.adjustments.set(e.entityId, Object.assign({}, a, { voided: true }));
+          break;
+        }
+        case 'opening.set': st.openings.set(e.entityId, Object.assign({}, d)); break;
+        case 'rule.set': {
+          const v = { effectiveFrom: d.effectiveFrom, values: Object.assign({}, Rules.DEFAULT_RULES, d.values), label: d.label || '', reason: d.reason || '', ts: e.ts };
+          const i = st.rules.findIndex(r => r.effectiveFrom === v.effectiveFrom);
+          if (i >= 0) st.rules[i] = v; else st.rules.push(v);
+          st.rules.sort((a, b) => (a.effectiveFrom < b.effectiveFrom ? -1 : a.effectiveFrom > b.effectiveFrom ? 1 : 0));
+          break;
+        }
+        case 'holiday.set': st.holidays.set(e.entityId, d.label || ''); break;
+        case 'holiday.del': st.holidays.delete(e.entityId); break;
+        case 'settings.set': {
+          const s = st.settings;
+          Object.assign(s, d, { sources: Object.assign({}, s.sources, d.sources) });
+          break;
+        }
+        default: break;
+      }
+      if (e.type !== 'import.run' || d.summary) {
+        st.log.push({ id: e.id, ts: e.ts, device: e.device, author: e.author, type: e.type, reason: e.reason || '', text: label(e, st) });
+      }
+    }
+    return st;
+  }
+
+  const isValid = a => a.status === 'valide' && !a.cancelled;
+  const halfSet = a => new Set(a.half || []);
+  function daysOf(a, pred) {
+    const h = halfSet(a);
+    let n = 0;
+    for (const d of a.dates || []) if (!pred || pred(d)) n += h.has(d) ? 0.5 : 1;
+    return n;
+  }
+
+  function accrualMonths(st, emp, year) {
+    const op = st.openings.get(emp.id);
+    const asOf = op ? op.asOf : null;
+    const hire = emp.hire ? Dates.parse(emp.hire) : null;
+    const out = [];
+    for (let m = 0; m < 12; m++) {
+      const endIso = Dates.iso(Dates.endOfMonth(year, m));
+      if (asOf && endIso <= asOf) continue;
+      if (emp.exit && emp.exit < Dates.iso(Dates.utc(year, m, 1))) continue;
+      const r = Rules.rulesAt(st.rules, endIso);
+      const a = Rules.monthAccrual(hire, year, m, r);
+      if (a.days > 0) out.push({ year, month: m, days: a.days, annual: a.annual });
+    }
+    return out;
+  }
+
+  // Soldes année par année depuis startYear
+  function yearRows(st, empId, today) {
+    const emp = st.employees.get(empId);
+    const startYear = st.settings.startYear;
+    const lastYear = today.getUTCFullYear();
+    const todayIso = Dates.iso(today);
+    const op = st.openings.get(empId);
+    const hire = emp.hire ? Dates.parse(emp.hire) : null;
+    const hireY = hire ? hire.getUTCFullYear() : startYear;
+    const warnings = [];
+    if (!hire) warnings.push('Date d\'entrée manquante');
+    if (!op && hireY < startYear) warnings.push('Reliquat de départ au 31/12/' + (startYear - 1) + ' manquant : 0 utilisé');
+    let bal = op ? op.days : 0;
+    const rows = [];
+    for (let y = startYear; y <= lastYear; y++) {
+      if (hireY > y) { rows.push({ year: y, started: false }); continue; }
+      const ms = accrualMonths(st, emp, y);
+      const droit = Dates.round2(ms.reduce((s, x) => s + x.days, 0));
+      // Rien n'est acquis tant que le salarié n'est pas entré (entrée postérieure à aujourd'hui)
+      const entered = !hire || hire <= today;
+      const acquis = entered ? Dates.round2(ms.filter(x => y < lastYear || x.month <= today.getUTCMonth()).reduce((s, x) => s + x.days, 0)) : 0;
+      let adj = 0, adjAjd = 0;
+      for (const a of st.adjustments.values()) {
+        if (a.empId !== empId || a.voided || !a.date || a.date.slice(0, 4) !== String(y)) continue;
+        adj += a.days;
+        if (a.date <= todayIso) adjAjd += a.days;
+      }
+      let pris = 0, prisAjd = 0;
+      const byType = {};
+      for (const a of st.absences.values()) {
+        if (a.empId !== empId || !isValid(a)) continue;
+        const inY = d => d.slice(0, 4) === String(y);
+        const n = daysOf(a, inY);
+        if (!n) continue;
+        byType[a.type] = (byType[a.type] || 0) + n;
+        if (TYPES[a.type] && TYPES[a.type].deducts) {
+          pris += n;
+          prisAjd += daysOf(a, d => inY(d) && d <= todayIso);
+        }
+      }
+      const solde = Dates.round2(bal + droit + adj - pris);
+      const soldeAjd = y === lastYear ? Dates.round2(bal + acquis + adjAjd - prisAjd) : solde;
+      rows.push({
+        year: y, started: true, report: Dates.round2(bal), droit, acquis,
+        adj: Dates.round2(adj), pris: Dates.round2(pris), prisAjd: Dates.round2(prisAjd),
+        planifie: Dates.round2(pris - prisAjd), solde, soldeAjd, byType,
+        annualRate: ms.length ? ms[ms.length - 1].annual : null
+      });
+      bal = solde;
+    }
+    return { rows, warnings, current: rows[rows.length - 1] };
+  }
+
+  // Grand livre : mouvements jusqu'à aujourd'hui, avec solde courant
+  function ledger(st, empId, today) {
+    const emp = st.employees.get(empId);
+    const startYear = st.settings.startYear;
+    const lastYear = today.getUTCFullYear();
+    const todayIso = Dates.iso(today);
+    const op = st.openings.get(empId);
+    const lines = [];
+    if (op) lines.push({ date: op.asOf, order: 0, kind: 'opening', label: 'Reliquat de départ', delta: op.days });
+    const hireDate = emp.hire ? Dates.parse(emp.hire) : null;
+    for (let y = startYear; y <= lastYear; y++) {
+      for (const m of accrualMonths(st, emp, y)) {
+        if (y === lastYear && m.month > today.getUTCMonth()) continue;
+        if (hireDate && hireDate > today) continue;
+        const end = Dates.iso(Dates.endOfMonth(y, m.month));
+        lines.push({
+          date: end > todayIso ? todayIso : end, order: 1, kind: 'accrual', year: y, month: m.month,
+          label: 'Acquisition ' + String(m.month + 1).padStart(2, '0') + '/' + y + ' (' + String(Dates.round2(m.annual)).replace('.', ',') + ' j/an)',
+          delta: m.days
+        });
+      }
+    }
+    for (const a of st.adjustments.values()) {
+      if (a.empId !== empId || a.voided || a.date > todayIso || a.date.slice(0, 4) < String(startYear)) continue;
+      lines.push({ date: a.date, order: 2, kind: 'adjustment', label: 'Ajustement : ' + (a.reason || ''), delta: a.days, ref: a.id });
+    }
+    for (const a of st.absences.values()) {
+      if (a.empId !== empId || !isValid(a)) continue;
+      const t = TYPES[a.type] || { label: a.type, deducts: false };
+      const n = daysOf(a, d => d <= todayIso && d.slice(0, 4) >= String(startYear));
+      if (!n) continue;
+      lines.push({
+        date: a.dates.filter(d => d <= todayIso)[0] || a.start, order: 3, kind: 'absence',
+        label: t.label + ' ' + Dates.fr(a.start) + ' → ' + Dates.fr(a.end) + (a.source === 'import' ? ' (import)' : ''),
+        delta: t.deducts ? -n : 0, days: n, ref: a.id
+      });
+    }
+    lines.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : a.order - b.order));
+    let bal = 0;
+    for (const l of lines) { bal += l.delta; l.balance = Dates.round2(bal); }
+    return lines;
+  }
+
+  // Simulation d'un changement de règle : écart de solde par salarié
+  function simulateRule(events, ruleData, today) {
+    const before = reduce(events);
+    const after = reduce(events.concat([{ id: 'zz-sim', ts: '9999-12-31T00:00:00.000Z', device: 'sim', type: 'rule.set', entityId: 'rule', data: ruleData }]));
+    const out = [];
+    for (const id of before.employees.keys()) {
+      const b = yearRows(before, id, today).current;
+      const a = yearRows(after, id, today).current;
+      if (!b || !a || !b.started) continue;
+      const e = before.employees.get(id);
+      out.push({ id, matricule: e.matricule, name: e.name, deltaAjd: Dates.round2(a.soldeAjd - b.soldeAjd), deltaYearEnd: Dates.round2(a.solde - b.solde), soldeAjdAfter: a.soldeAjd });
+    }
+    out.sort((x, y) => x.matricule - y.matricule);
+    return out;
+  }
+
+  return { TYPES, DEFAULT_SETTINGS, sortEvents, reduce, label, yearRows, ledger, simulateRule, accrualMonths, isValid, daysOf };
+});
