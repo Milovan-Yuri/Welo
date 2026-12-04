@@ -141,7 +141,7 @@ const ok = m => { n++; console.log('ok  -', m); };
   await page.click('.seg button:has-text("Année")');
   await page.waitForSelector('.cal.year th.mth');
   assert.strictEqual((await page.$$('.cal.year th.mth')).length, 12);
-  assert.ok((await page.$$('.cal.year td.cp')).length >= 1, 'aucun congé affiché en vue année');
+  assert.ok((await page.$$('.cal.year td.t-CP')).length >= 1, 'aucun congé affiché en vue année');
   await page.click('button[aria-label="Précédent"]'); // 2025 : fériés et total de Hamid
   await page.waitForSelector('.cal.year td.hol');
   assert.ok((await page.getAttribute('.cal.year td.hol >> nth=0', 'title')) !== null);
@@ -149,7 +149,7 @@ const ok = m => { n++; console.log('ok  -', m); };
   assert.strictEqual(hamid, '5', 'total CP 2025 de Hamid');
   await page.screenshot({ path: path.join(SHOTS, '07b-calendrier-annee.png'), fullPage: true });
   // clic sur un congé existant : ouvre sa modification
-  await page.click('.cal.year td.cp >> nth=0');
+  await page.click('.cal.year td.t-CP >> nth=0');
   await page.waitForSelector('h2:has-text("Modifier l\'absence")');
   ok('calendrier : vue mois, vue année (12 mois, fériés, total CP), clic sur un congé = modification');
   // clic sur une case libre : ajout pré-rempli
@@ -176,7 +176,7 @@ const ok = m => { n++; console.log('ok  -', m); };
 
   // --- Recherche d'un salarié depuis l'en-tête
   await page.fill('#search', 'zak');
-  await page.waitForSelector('h1:has-text("Salariés")');
+  await page.waitForSelector('h1:has-text("Résumé congés")');
   assert.strictEqual((await page.$$('#main tbody tr')).length, 1);
   assert.ok((await page.textContent('#main tbody')).includes('Zakariaa'));
   await page.click('button:has-text("Effacer")');
@@ -211,11 +211,58 @@ const ok = m => { n++; console.log('ok  -', m); };
   assert.ok(!(await page.textContent('#main')).includes('Aucune sauvegarde'));
   ok('sauvegarde : export du journal, rappel levé');
 
+  // --- Salariés : fiche complète, contrat actif / sorti
+  await page.click('#nav a[href="#/staff"]');
+  await page.waitForSelector('h1:has-text("Salariés")');
+  const nBefore = (await page.$$('#main tbody tr')).length;
+  await page.click('button:has-text("Nouvelle fiche")');
+  const fld = lab => page.locator('div:has(> label:text-is("' + lab + '")) > :is(input, select)').first();
+  await fld('Matricule').fill('99');
+  await fld('Nom complet').fill('Test FICHE');
+  await fld('Date d\'entrée').fill('2026-01-05');
+  await fld('CIN').fill('AB123456');
+  await fld('N° CNSS').fill('987654321');
+  await fld('Contrat').fill('CDD');
+  await fld('Situation familiale').selectOption('Marié(e)');
+  await fld('Enfants à charge').fill('2');
+  await page.click('button:has-text("Enregistrer")');
+  await page.waitForSelector('h1:has-text("Test FICHE")');
+  const fiche = await page.textContent('#main');
+  assert.ok(fiche.includes('AB123456') && fiche.includes('987654321') && fiche.includes('Marié(e)') && fiche.includes('CDD'));
+  assert.ok(fiche.includes('actif'));
+  await page.click('a:has-text("← Salariés")');
+  await page.waitForSelector('h2:has-text("Types de contrat")');
+  assert.strictEqual((await page.$$('#main tbody tr')).length, nBefore + 1);
+  await page.locator('.list-row:has-text("CDD") label.switch').click(); // CDD devient « sorti »
+  await page.waitForFunction(n => document.querySelectorAll('#main tbody tr').length === n, nBefore);
+  await page.click('.seg button:has-text("Anciens")');
+  assert.ok((await page.textContent('#main tbody')).includes('Test FICHE'));
+  ok('salariés : fiche complète (CIN, CNSS, famille, enfants), type de contrat décoché → ancien salarié');
+
+  // --- Jours fériés : France programmé, tableau religieux collé, jaune dans le calendrier
+  await page.click('#nav a[href="#/rules"]');
+  await page.waitForSelector('h2:has-text("Jours fériés")');
+  const hol = await page.textContent('#main');
+  assert.ok(hol.includes('Noël') && hol.includes('Lundi de Pâques'), 'fériés français non programmés');
+  await page.fill('textarea', 'Date\tFête\n20/03/2026\tAïd al-Fitr\n27 mai 2026 ; Aïd al-Adha');
+  await page.click('button:has-text("Importer le tableau collé")');
+  await page.waitForSelector('.toast:has-text("ajouté")');
+  assert.ok((await page.textContent('#main')).includes('Aïd al-Adha'));
+  await page.click('#nav a[href="#/calendar"]');
+  await page.waitForSelector('.cal td.name');
+  await page.click('.seg button:has-text("Année")');
+  await page.waitForSelector('.cal.year td.hol');
+  const bg = await page.$eval('.cal.year td.hol', e => getComputedStyle(e).backgroundColor);
+  assert.strictEqual(bg, 'rgb(247, 216, 74)', 'férié en jaune');
+  const green = await page.$eval('.cal.year td.t-CP', e => getComputedStyle(e).backgroundColor);
+  assert.strictEqual(green, 'rgb(58, 154, 95)', 'congé en vert');
+  ok('fériés : France programmé, tableau collé importé ; calendrier : férié jaune, congé vert');
+
   // --- Persistance locale : recharger la page conserve les données (IndexedDB)
   await page.reload();
   await page.waitForSelector('#main .card, #main .tile');
   await page.click('#nav a[href="#/employees"]');
-  await page.waitForSelector('h1:has-text("Salariés")');
+  await page.waitForSelector('h1:has-text("Résumé congés")');
   await page.waitForSelector('#main tbody tr');
   assert.strictEqual((await page.$$('#main tbody tr')).length, 5);
   assert.strictEqual(await accent(), '#0F766E', 'le thème enregistré doit survivre au rechargement');

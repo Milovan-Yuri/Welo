@@ -116,8 +116,76 @@
     return { employees };
   }
 
+
+  // Fiche des salariés : l'en-tête est reconnu par mots-clés, l'ordre des colonnes n'a pas d'importance.
+  const STAFF_FIELDS = [
+    ['matricule', /^(matricule|mat\b|n° ?mat)/, 'Matricule'],
+    ['prenom', /^prenoms?$/, 'Prénom'],
+    ['nom', /^nom$/, 'Nom'],
+    ['name', /^(employe|nom (et|&) prenom|prenom (et|&) nom|nom complet|salarie|collaborateur)/, 'Nom complet'],
+    ['hire', /date.*(entree|embauche|recrutement)/, 'Date d\'entrée'],
+    ['exit', /date.*(sortie|depart)/, 'Date de sortie'],
+    ['contractEnd', /date.*fin/, 'Fin de contrat'],
+    ['contract', /^(type.*contrat|contrat|statut contrat)/, 'Contrat'],
+    ['job', /^(poste|fonction|qualification|emploi|intitule)/, 'Poste'],
+    ['dept', /^(service|departement|secteur)/, 'Service'],
+    ['category', /^(statut|categorie|collège|college)/, 'Catégorie'],
+    ['cin', /(^cin\b|carte nationale|n° ?cin)/, 'CIN'],
+    ['cnss', /(cnss|immatriculation)/, 'N° CNSS'],
+    ['birth', /naissance/, 'Date de naissance'],
+    ['nationality', /nationalit/, 'Nationalité'],
+    ['family', /(situation.*(famil|matrimon)|etat civil|marie|famil)/, 'Situation familiale'],
+    ['children', /enfant/, 'Enfants'],
+    ['phone', /(^tel|telephone|gsm|portable|mobile)/, 'Téléphone'],
+    ['email', /(mail|courriel)/, 'E-mail'],
+    ['address', /adresse/, 'Adresse']
+  ];
+
+  function parseStaffRows(rows) {
+    let hdr = -1, map = null;
+    for (let i = 0; i < Math.min(rows.length, 25) && hdr < 0; i++) {
+      const m = {};
+      rows[i].forEach((c, j) => {
+        const p = plain(c);
+        if (!p) return;
+        for (const [f, re] of STAFF_FIELDS) if (!(f in m) && re.test(p)) { m[f] = j; break; }
+      });
+      const hasName = 'name' in m || ('nom' in m) || ('prenom' in m);
+      if (hasName && Object.keys(m).length >= 3) { hdr = i; map = m; }
+    }
+    if (hdr < 0) throw new Error('En-têtes de la fiche salariés introuvables (il faut au moins un nom et deux autres colonnes reconnues)');
+    const known = new Set(Object.values(map));
+    const unknownHeaders = rows[hdr].map((c, j) => [String(c || '').trim(), j]).filter(([c, j]) => c && !known.has(j)).map(([c]) => c);
+    const cell = (r, f) => (f in map ? String(r[map[f]] == null ? '' : r[map[f]]).trim() : '');
+    const employees = [];
+    const contracts = {};
+    for (let i = hdr + 1; i < rows.length; i++) {
+      const r = rows[i];
+      let name = cell(r, 'name');
+      if (!name) name = [cell(r, 'prenom'), cell(r, 'nom')].filter(Boolean).join(' ');
+      if (!name) continue;
+      const mat = 'matricule' in map ? parseNum(r[map.matricule]) : null;
+      const hire = Dates.parse(cell(r, 'hire'));
+      const exit = Dates.parse(cell(r, 'exit'));
+      const profile = {};
+      for (const f of ['contract', 'job', 'dept', 'category', 'cin', 'cnss', 'nationality', 'family', 'phone', 'email', 'address']) {
+        const v = cell(r, f); if (v) profile[f] = v;
+      }
+      const birth = Dates.parse(cell(r, 'birth')); if (birth) profile.birth = Dates.iso(birth);
+      const cend = Dates.parse(cell(r, 'contractEnd')); if (cend) profile.contractEnd = Dates.iso(cend);
+      const ch = cell(r, 'children'); if (ch !== '') { const n = parseNum(ch); if (n != null) profile.children = n; }
+      employees.push({ matricule: mat, name, hire, exit, profile });
+      const c = profile.contract || '(vide)';
+      contracts[c] = (contracts[c] || 0) + 1;
+    }
+    const columns = {};
+    STAFF_FIELDS.forEach(([f, , label]) => { if (f in map) columns[f] = { label, header: String(rows[hdr][map[f]]).trim() }; });
+    return { employees, contracts, columns, unknownHeaders };
+  }
+
   // Reconnaît le rôle d'un fichier CSV (liste, reliquats ou calendrier d'une année)
   function detect(rows) {
+    try { const st = parseStaffRows(rows); if ('contract' in st.columns) return { role: 'staff', data: st }; } catch (e) { /* suite */ }
     try { return { role: 'list', data: parseListeRows(rows) }; } catch (e) { /* suite */ }
     try { return { role: 'reliq', data: parseReliquatsRows(rows) }; } catch (e) { /* suite */ }
     try { const c = parseCalendarRows(rows); return { role: 'calendar', year: c.year, data: c }; } catch (e) { /* suite */ }
@@ -143,7 +211,7 @@
   }
 
   return {
-    parseNum, parseCalendarRows, parseReliquatsRows, parseListeRows, detect, fetchRowsViaApi,
+    parseNum, parseCalendarRows, parseReliquatsRows, parseListeRows, parseStaffRows, STAFF_FIELDS, detect, fetchRowsViaApi,
     parseCalendar: fromCsv(parseCalendarRows), parseReliquats: fromCsv(parseReliquatsRows), parseListe: fromCsv(parseListeRows)
   };
 });

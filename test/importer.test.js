@@ -155,6 +155,33 @@ const apply = (store, p) => store.appendMany(p.events);
     assert.ok(p.report.conflicts.some(c => /fiche modifiée/.test(c)));
   });
 
+  await t('fiche salariés : profil rattaché par matricule, contrat actif/sorti, correction manuelle protégée, rejeu sans changement', async () => {
+    const s = await fresh();
+    const staff = Sheets.parseStaffRows(require('../js/csv').parse([
+      'Matricule,Nom,Prénom,Date d\'entrée,Contrat,CIN,N° CNSS,Situation familiale,Nombre d\'enfants,Date de sortie',
+      '1,BOUNNA,Abdelhamid,09/12/2013,CDI,AB1,111,Marié,2,',
+      '24,AMAD,Zakariaa,05/02/2024,CDD,CD2,222,Célibataire,0,',
+      '31,SINNI,Badr,07/04/2026,Démission,,,,,30/09/2026',
+      '99,INCONNU,Paul,01/01/2020,CDI,,,,,'
+    ].join('\n')));
+    const src = Object.assign(sources(), { staff });
+    const p = Importer.plan(src, s.state(), TODAY);
+    assert.ok(p.report.staff.counts.sortis >= 1);
+    s.appendMany(p.events);
+    const st = s.state();
+    assert.strictEqual(st.employees.get('emp-1').cin, 'AB1');
+    assert.strictEqual(st.employees.get('emp-1').children, 2);
+    assert.strictEqual(st.employees.get('emp-31').exit, '2026-09-30');
+    assert.ok(st.employees.has('emp-99'), 'ligne de la fiche absente de la liste : créée (matricule + entrée présents)');
+    assert.strictEqual(P.isActive(st.employees.get('emp-1'), st.settings, '2026-11-18'), true);
+    assert.strictEqual(P.isActive(st.employees.get('emp-31'), st.settings, '2026-11-18'), false);
+    assert.strictEqual(Importer.plan(src, s.state(), TODAY).changes, 0);
+    s.append('employee.set', 'emp-1', { cin: 'ZZ9', profileLocked: true });
+    const p2 = Importer.plan(src, s.state(), TODAY);
+    assert.strictEqual(p2.changes, 0);
+    assert.ok(p2.report.conflicts.some(c => /cin/.test(c)));
+  });
+
   await t('liste absente : import refusé avec un message clair', async () => {
     const s = await fresh();
     assert.throws(() => Importer.plan({ calendars: sources().calendars }, s.state(), TODAY), /Liste du personnel/);

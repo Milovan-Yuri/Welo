@@ -1,7 +1,7 @@
 (function (root, factory) {
-  if (typeof module === 'object' && module.exports) module.exports = factory(require('./dates'), require('./rules'));
-  else root.Projection = factory(root.Dates, root.Rules);
-})(typeof self !== 'undefined' ? self : this, function (Dates, Rules) {
+  if (typeof module === 'object' && module.exports) module.exports = factory(require('./dates'), require('./rules'), require('./holidays'));
+  else root.Projection = factory(root.Dates, root.Rules, root.Holidays);
+})(typeof self !== 'undefined' ? self : this, function (Dates, Rules, Holidays) {
   'use strict';
 
   // Types d'absence : seul le congé annuel (CP) est déduit du solde de congés.
@@ -19,11 +19,15 @@
   const DEFAULT_SETTINGS = {
     startYear: 2023,
     highBalance: 30,
+    contractActive: {},            // valeur de la colonne « Contrat » (normalisée) → true/false (sinon heuristique)
+    holidayRules: { fr: true, maCivil: false },
     sources: {
       listSheetId: '1hFIj9nO2jtZb5lUh3072hLQz6BTHRBjTsFBYnPfYdso', listGid: '1271346036',
       reliqSheetId: '1hFIj9nO2jtZb5lUh3072hLQz6BTHRBjTsFBYnPfYdso', reliqGid: '0',
       calendarSheetId: '16sq8gbZCT0_jHjyHIGYPm8FtgG19BBN34pvZGYAJEw8',
-      calendarGids: { 2023: '1985389876', 2024: '809009214', 2025: '1132960758', 2026: '1510999297' }
+      calendarGids: { 2023: '1985389876', 2024: '809009214', 2025: '1132960758', 2026: '1510999297' },
+      staffSheetId: '1XiuRLihD-ufR8Tp5hAUVgN9el7skAMypNfw9swiL7q0', staffGid: '1492524921',
+      holidaySheetId: '', holidayGid: '0'
     }
   };
 
@@ -58,7 +62,7 @@
   function emptyState() {
     return {
       employees: new Map(), absences: new Map(), adjustments: new Map(), openings: new Map(),
-      holidays: new Map(), settings: JSON.parse(JSON.stringify(DEFAULT_SETTINGS)),
+      holidays: new Map(), holidayKinds: new Map(), holidayOff: new Set(), settings: JSON.parse(JSON.stringify(DEFAULT_SETTINGS)),
       rules: [{ effectiveFrom: '1900-01-01', values: Rules.DEFAULT_RULES, label: 'Règles par défaut', base: true }],
       log: []
     };
@@ -100,8 +104,8 @@
           st.rules.sort((a, b) => (a.effectiveFrom < b.effectiveFrom ? -1 : a.effectiveFrom > b.effectiveFrom ? 1 : 0));
           break;
         }
-        case 'holiday.set': st.holidays.set(e.entityId, d.label || ''); break;
-        case 'holiday.del': st.holidays.delete(e.entityId); break;
+        case 'holiday.set': st.holidays.set(e.entityId, d.label || ''); st.holidayKinds.set(e.entityId, d.kind || 'manual'); st.holidayOff.delete(e.entityId); break;
+        case 'holiday.del': st.holidays.delete(e.entityId); st.holidayKinds.delete(e.entityId); st.holidayOff.add(e.entityId); break;
         case 'settings.set': {
           const s = st.settings;
           Object.assign(s, d, { sources: Object.assign({}, s.sources, d.sources) });
@@ -113,7 +117,40 @@
         st.log.push({ id: e.id, ts: e.ts, device: e.device, author: e.author, type: e.type, reason: e.reason || '', text: label(e, st) });
       }
     }
+    // Jours fériés programmés (France, fêtes civiles marocaines selon les réglages) : ajoutés sous
+    // les dates saisies ou importées, qui gardent leur libellé ; une suppression explicite les retire.
+    const yTo = new Date().getUTCFullYear() + 2;
+    const years = [];
+    for (let y = st.settings.startYear; y <= yTo; y++) years.push(y);
+    for (const [date, g] of Holidays.generate(years, st.settings.holidayRules)) {
+      if (st.holidayOff.has(date)) continue;
+      if (!st.holidays.has(date)) { st.holidays.set(date, g.label); st.holidayKinds.set(date, g.kinds.join('+')); }
+      else if (st.holidayKinds.get(date) === 'import') { st.holidays.set(date, g.label); st.holidayKinds.set(date, g.kinds.join('+')); }
+    }
     return st;
+  }
+
+  // Un salarié est « actif » d'après la colonne Contrat (valeurs réglables), sa date d'entrée et sa sortie.
+  const normContract = v => String(v == null ? '' : v).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+  function contractGuess(v) {
+    const p = normContract(v);
+    if (!p || p === '(vide)') return null;
+    if (/(demission|sorti|fin de|licenci|depart|inactif|termine|rupture|retrait|ancien|radie|abandon|decede)/.test(p)) return false;
+    if (/(cdi|cdd|ctt|stage|anapec|apprenti|essai|interim|saison|extra|temps|actif|en poste|permanent)/.test(p)) return true;
+    return null;
+  }
+  function contractActive(settings, v) {
+    const m = (settings && settings.contractActive) || {};
+    const k = normContract(v);
+    if (k in m) return !!m[k];
+    const g = contractGuess(v);
+    return g == null ? null : g;      // null = à décider
+  }
+  function isActive(emp, settings, todayIso) {
+    if (emp.hire && emp.hire > todayIso) return false;
+    if (emp.exit && emp.exit < todayIso) return false;
+    const c = contractActive(settings, emp.contract);
+    return c == null ? !emp.contract : c; // contrat inconnu : actif seulement si aucun contrat renseigné
   }
 
   const isValid = a => a.status === 'valide' && !a.cancelled;
@@ -253,5 +290,5 @@
     return out;
   }
 
-  return { TYPES, DEFAULT_SETTINGS, sortEvents, reduce, label, yearRows, ledger, simulateRule, accrualMonths, isValid, daysOf };
+  return { TYPES, DEFAULT_SETTINGS, sortEvents, reduce, label, yearRows, ledger, simulateRule, accrualMonths, isValid, daysOf, normContract, contractGuess, contractActive, isActive };
 });

@@ -65,6 +65,7 @@
   // ---------- icônes ----------
   const ICONS = {
     home: '<path d="M3 11l9-8 9 8v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>',
+    id: '<rect x="3" y="5" width="18" height="14" rx="3"/><circle cx="9" cy="11" r="2"/><path d="M6 16c.4-1.6 1.6-2.4 3-2.4s2.6.8 3 2.4M14.5 10h4M14.5 13.5h3"/>',
     users: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c0-3.6 2.9-6 6.5-6s6.5 2.4 6.5 6"/><circle cx="17.5" cy="9" r="2.5"/><path d="M17 14.2c2.6.2 4.5 2 4.5 4.8"/>',
     calendar: '<rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4M16 3v4"/>',
     import: '<path d="M12 16V4M7 9l5-5 5 5"/><path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/>',
@@ -75,7 +76,7 @@
   const icon = n => '<svg viewBox="0 0 24 24" aria-hidden="true">' + ICONS[n] + '</svg>';
 
   // ---------- routage ----------
-  const NAV = [['home', 'Accueil', 'home'], ['employees', 'Salariés', 'users'], ['calendar', 'Calendrier', 'calendar'], ['import', 'Import initial', 'import'], ['rules', 'Règles & fériés', 'rules'], ['journal', 'Journal', 'journal'], ['settings', 'Paramètres', 'settings']];
+  const NAV = [['home', 'Accueil', 'home'], ['staff', 'Salariés', 'id'], ['employees', 'Résumé congés', 'users'], ['calendar', 'Calendrier', 'calendar'], ['import', 'Import initial', 'import'], ['rules', 'Règles & fériés', 'rules'], ['journal', 'Journal', 'journal'], ['settings', 'Paramètres', 'settings']];
   function route() {
     const m = (location.hash || '#/home').replace(/^#\//, '').split('/');
     const name = m[0] === 'sync' ? 'settings' : (m[0] || 'home');
@@ -109,7 +110,7 @@
     ss.title = app.vault ? 'Drive connecté' + (app.store.meta.lastSync ? ' · ' + app.store.meta.lastSync.slice(0, 16).replace('T', ' ') : '') : 'Données locales uniquement';
 
     const main = document.getElementById('main');
-    const views = { home: viewHome, employees: viewEmployees, employee: viewEmployee, calendar: viewCalendar, import: viewImport, rules: viewRules, journal: viewJournal, settings: viewSettings };
+    const views = { home: viewHome, staff: viewStaff, employees: viewEmployees, employee: viewEmployee, calendar: viewCalendar, import: viewImport, rules: viewRules, journal: viewJournal, settings: viewSettings };
     let node;
     try { node = (views[r.name] || viewHome)(r.param); }
     catch (e) { console.error(e); node = h('div', { class: 'card' }, h('div', { class: 'alert bad' }, 'Erreur d\'affichage : ' + e.message)); }
@@ -125,7 +126,9 @@
     return Array.from(st.employees.values()).sort(byMat).map(e => {
       const yr = Projection.yearRows(st, e.id, app.today);
       const hire = e.hire ? Dates.parse(e.hire) : null;
-      return { e, yr, cur: yr.current, active: !(hire && hire > app.today) && !(e.exit && e.exit < todayIso()) };
+      const active = Projection.isActive(e, st.settings, todayIso());
+      const future = !!(hire && hire > app.today);
+      return { e, yr, cur: yr.current, active, future, former: !active && !future };
     });
   }
   function cpByMonth(st, year) {
@@ -241,23 +244,26 @@
   function viewEmployees() {
     const st = app.store.state();
     let info = employeesInfo();
+    const nFormer = info.filter(x => x.former).length;
+    if (!app.showFormer) info = info.filter(x => !x.former);
     const q = Match.normName(app.q || '');
     if (q) info = info.filter(x => Match.normName(x.e.name).includes(q) || String(x.e.matricule) === q);
     const years = [];
     for (let y = st.settings.startYear; y <= app.today.getUTCFullYear(); y++) years.push(y);
     const body = info.map(x => h('tr', { class: 'click', onclick: () => go('employee/' + encodeURIComponent(x.e.id)) },
       h('td', { class: 'n' }, x.e.matricule),
-      h('td', null, h('span', { class: 'avatar' }, initials(x.e.name)), x.e.name, !x.active ? h('span', { class: 'chip' }, x.e.hire && Dates.parse(x.e.hire) > app.today ? 'pas encore entré' : 'parti') : null),
+      h('td', null, h('span', { class: 'avatar' }, initials(x.e.name)), x.e.name, x.future ? h('span', { class: 'chip' }, 'pas encore entré') : x.former ? h('span', { class: 'chip' }, 'sorti') : null),
       h('td', null, Dates.fr(x.e.hire)),
       years.map(y => { const r = x.yr.rows.find(r => r.year === y); return r && r.started ? h('td', { class: 'n' }, fmt(r.droit) + ' / ' + fmt(r.pris)) : h('td', { class: 'n muted' }, '—'); }),
       h('td', { class: 'n ' + (x.cur && x.cur.soldeAjd < 0 ? 'neg' : 'pos') }, h('b', null, x.cur && x.cur.started ? fmt(x.cur.soldeAjd) : '—'))));
     const heads = [{ t: 'Mat.', n: true }, 'Salarié', 'Entrée', ...years.map(y => ({ t: String(y), n: true })), { t: 'Solde', n: true }];
     return h('div', null,
-      h('div', { class: 'top' }, h('div', null, h('h1', null, 'Salariés'), h('p', { class: 'sub' }, 'Triés par matricule · cellules : droit acquis / jours pris · solde à ce jour')),
-        h('button', { class: 'primary', onclick: () => { app.newEmp = !app.newEmp; render(); } }, '+ Nouveau salarié')),
-      app.newEmp ? employeeForm(null) : null,
+      h('div', { class: 'top' }, h('div', null, h('h1', null, 'Résumé congés'), h('p', { class: 'sub' }, 'Triés par matricule · cellules : droit acquis / jours pris · solde à ce jour')),
+        h('div', { class: 'actions', style: 'margin-top:0;align-items:center' },
+          nFormer ? bySwitch('Afficher les anciens (' + nFormer + ')', !!app.showFormer, v => { app.showFormer = v; render(); }) : null,
+          h('button', { class: 'primary', onclick: () => go('staff') }, 'Fiches salariés'))),
       q ? h('div', { class: 'alert ok' }, info.length + ' résultat(s) pour « ' + app.q + ' » ', h('button', { class: 'small', onclick: () => { app.q = ''; document.getElementById('search').value = ''; render(); } }, 'Effacer')) : null,
-      h('div', { class: 'card' }, info.length ? table(heads, body) : h('div', { class: 'muted' }, q ? 'Aucun salarié ne correspond.' : 'Aucun salarié. Faites l\'import initial ou ajoutez-en un.')));
+      h('div', { class: 'card' }, info.length ? table(heads, body) : h('div', { class: 'muted' }, q ? 'Aucun salarié ne correspond.' : 'Aucun salarié. Faites l\'import initial ou créez une fiche dans « Salariés ».')));
   }
 
   function employeeForm(emp) {
@@ -380,11 +386,12 @@
     const af = app.absForm;
 
     return h('div', null,
-      h('div', { class: 'top' }, h('div', null, h('p', { class: 'sub', style: 'margin-bottom:10px' }, h('a', { href: '#/employees' }, '← Salariés')),
+      h('div', { class: 'top' }, h('div', null, h('p', { class: 'sub', style: 'margin-bottom:10px' }, h('a', { href: '#/employees' }, '← Résumé congés')),
         h('div', { class: 'profile' }, h('span', { class: 'avatar lg' }, initials(emp.name)),
           h('div', null, h('h1', null, emp.name), h('div', { class: 'muted' }, 'Matricule ' + emp.matricule + ' · entrée le ' + Dates.fr(emp.hire) + (emp.exit ? ' · sortie le ' + Dates.fr(emp.exit) : '')),
             h('div', { style: 'margin-top:6px' }, seniority != null ? h('span', { class: 'pill-chip' }, seniority + (seniority > 1 ? ' ans' : ' an') + ' d\'ancienneté') : null, emp.locked ? h('span', { class: 'chip lock' }, 'fiche corrigée dans le portail') : null)))),
-        h('div', { class: 'actions', style: 'margin-top:0' }, h('button', { onclick: () => { app.editEmp = !app.editEmp; render(); } }, 'Modifier la fiche'),
+        h('div', { class: 'actions', style: 'margin-top:0' }, h('button', { onclick: () => go('staff/' + encodeURIComponent(emp.id)) }, 'Fiche salarié'),
+          h('button', { onclick: () => { app.editEmp = !app.editEmp; render(); } }, 'Dates d\'entrée / sortie'),
           h('button', { class: 'primary', onclick: () => { app.absForm = { new: true }; render(); } }, '+ Absence'))),
       app.editEmp ? employeeForm(emp) : null,
       h('div', { class: 'grid' },
@@ -423,6 +430,136 @@
       h('div', { class: 'card' }, h('h2', null, 'Grand livre'), ledgerView.length ? ledgerView : h('div', { class: 'muted' }, 'Aucun mouvement.')));
   }
 
+  // ---------- salariés (fiches) ----------
+  const FAMILY = ['Célibataire', 'Marié(e)', 'Divorcé(e)', 'Veuf(ve)'];
+  const PROFILE_FIELDS = [
+    ['Identité', [['birth', 'Date de naissance', 'date'], ['nationality', 'Nationalité'], ['cin', 'CIN'], ['family', 'Situation familiale', 'family'], ['children', 'Enfants à charge', 'number'], ['phone', 'Téléphone'], ['email', 'E-mail', 'email'], ['address', 'Adresse']]],
+    ['Emploi', [['job', 'Poste'], ['dept', 'Service'], ['category', 'Catégorie / statut'], ['contract', 'Contrat'], ['contractEnd', 'Fin de contrat', 'date']]],
+    ['Social', [['cnss', 'N° CNSS']]]
+  ];
+  const CORE_FIELDS = ['cin', 'cnss', 'birth', 'family', 'contract', 'job'];
+  const missingOf = e => CORE_FIELDS.filter(k => e[k] == null || e[k] === '');
+  const showVal = (e, k, type) => {
+    const v = e[k];
+    if (v == null || v === '') return h('b', { class: 'miss' }, 'non renseigné');
+    return h('b', null, type === 'date' ? Dates.fr(v) : String(v));
+  };
+
+  function staffStatus(x) {
+    return x.future ? h('span', { class: 'chip' }, 'pas encore entré') : x.former ? h('span', { class: 'chip bad' }, 'sorti') : h('span', { class: 'chip ok' }, 'actif');
+  }
+
+  function contractCard(info) {
+    const st = app.store.state();
+    const counts = {};
+    info.forEach(x => { const c = (x.e.contract || '').trim(); if (c) counts[c] = (counts[c] || 0) + 1; });
+    const keys = Object.keys(counts).sort();
+    if (!keys.length) return null;
+    const norm = Projection.normContract;
+    const map = Object.assign({}, st.settings.contractActive);
+    return h('div', { class: 'card' }, h('h2', null, 'Types de contrat'),
+      h('p', { class: 'muted' }, 'Un salarié est « actif » si son type de contrat est coché ici (et qu\'il n\'a pas de date de sortie passée). Cochez ou décochez selon vos intitulés.'),
+      keys.map(k => {
+        const cur = Projection.contractActive(st.settings, k);
+        return h('div', { class: 'list-row' }, h('div', null, h('b', null, k), h('small', null, counts[k] + ' salarié(s)' + (cur == null ? ' · à préciser' : ''))),
+          bySwitch(cur ? 'Actif' : 'Sorti / inactif', !!cur, async v => { map[norm(k)] = v; app.store.append('settings.set', 'settings', { contractActive: Object.assign({}, map) }, 'Type de contrat « ' + k + ' » : ' + (v ? 'actif' : 'inactif')); }));
+      }));
+  }
+
+  function viewStaff(id) {
+    if (id) return viewStaffFile(id);
+    let info = employeesInfo();
+    const nA = info.filter(x => x.active).length, nF = info.filter(x => x.former).length, nFut = info.filter(x => x.future).length;
+    const incomplete = info.filter(x => (x.active || x.future) && missingOf(x.e).length).length;
+    const f = app.staffFilter || 'active';
+    const q = Match.normName(app.q || '');
+    info = info.filter(x => f === 'all' || (f === 'former' ? x.former : !x.former));
+    if (q) info = info.filter(x => Match.normName(x.e.name).includes(q) || String(x.e.matricule) === q);
+    return h('div', null,
+      h('div', { class: 'top' }, h('div', null, h('h1', null, 'Salariés'), h('p', { class: 'sub' }, 'Fiches du personnel · actif ou non d\'après le contrat')),
+        h('div', { class: 'actions', style: 'margin-top:0;align-items:center' },
+          seg([['active', 'Actifs'], ['former', 'Anciens'], ['all', 'Tous']], f, k => { app.staffFilter = k; render(); }, 'Filtre'),
+          h('button', { class: 'primary', onclick: () => { app.newEmp = !app.newEmp; render(); } }, '+ Nouvelle fiche'))),
+      app.newEmp ? staffForm(null) : null,
+      h('div', { class: 'grid' },
+        h('div', { class: 'kpi' }, h('b', null, nA), h('span', null, 'actifs aujourd\'hui')),
+        h('div', { class: 'kpi' }, h('b', null, nF), h('span', null, 'sortis / contrat terminé')),
+        h('div', { class: 'kpi' }, h('b', null, nFut), h('span', null, 'pas encore entrés')),
+        h('div', { class: 'kpi' }, h('b', null, incomplete), h('span', null, 'fiches à compléter'))),
+      h('div', { class: 'card' }, info.length ? table(['Mat.', 'Salarié', 'Poste', 'Contrat', 'CIN', 'CNSS', 'Téléphone', 'Statut'].map((t, i) => i === 0 ? { t, n: true } : t),
+        info.map(x => { const m = missingOf(x.e).length; return h('tr', { class: 'click', onclick: () => go('staff/' + encodeURIComponent(x.e.id)) },
+          h('td', { class: 'n' }, x.e.matricule),
+          h('td', null, h('span', { class: 'avatar' }, initials(x.e.name)), x.e.name, m && !x.former ? h('span', { class: 'chip warnc', title: 'Champs manquants : ' + missingOf(x.e).join(', ') }, 'à compléter') : null),
+          h('td', null, x.e.job || ''), h('td', null, x.e.contract || ''), h('td', null, x.e.cin || ''), h('td', null, x.e.cnss || ''), h('td', null, x.e.phone || ''), h('td', null, staffStatus(x))); }))
+        : h('div', { class: 'muted' }, 'Aucune fiche. Faites l\'import initial (fiche des salariés) ou créez-en une.')),
+      contractCard(employeesInfo()));
+  }
+
+  function staffForm(emp) {
+    const inp = {};
+    const mk = (k, type) => {
+      const v = emp ? emp[k] : null;
+      if (type === 'family') return h('select', null, h('option', { value: '' }, '—'), (v && !FAMILY.includes(v) ? [v] : []).concat(FAMILY).map(o => h('option', { value: o, selected: o === v }, o)));
+      return h('input', { type: type || 'text', value: v == null ? '' : v, step: type === 'number' ? '1' : null, min: type === 'number' ? '0' : null });
+    };
+    const base = {
+      matricule: h('input', { type: 'number', value: emp ? emp.matricule : '', disabled: !!emp }),
+      name: h('input', { value: emp ? emp.name : '' }),
+      hire: h('input', { type: 'date', value: emp && emp.hire ? emp.hire : '' }),
+      exit: h('input', { type: 'date', value: emp && emp.exit ? emp.exit : '' }),
+      notes: h('textarea', { placeholder: 'Notes internes' }, emp && emp.notes ? emp.notes : ''),
+      reason: h('input', { placeholder: emp ? 'Motif de la modification (obligatoire)' : 'Motif (facultatif)' })
+    };
+    return h('div', { class: 'card' }, h('h2', null, emp ? 'Modifier la fiche' : 'Nouvelle fiche salarié'),
+      h('h3', null, 'Base'),
+      h('div', { class: 'row' }, field('Matricule', base.matricule), field('Nom complet', base.name), field('Date d\'entrée', base.hire), field('Date de sortie (si départ)', base.exit)),
+      PROFILE_FIELDS.map(([title, fields]) => [h('h3', null, title), h('div', { class: 'row' }, fields.map(([k, label, type]) => { inp[k] = mk(k, type); return field(label, inp[k]); }))]),
+      h('h3', null, 'Notes'), base.notes, field('Motif', base.reason),
+      h('div', { class: 'actions' },
+        h('button', { class: 'primary', onclick: guard(async () => {
+          const st = app.store.state();
+          const mat = parseInt(base.matricule.value, 10);
+          if (!emp && !(mat > 0)) throw new Error('Matricule requis');
+          const id = emp ? emp.id : 'emp-' + mat;
+          if (!emp && st.employees.has(id)) throw new Error('Ce matricule existe déjà');
+          if (!base.name.value.trim()) throw new Error('Nom requis');
+          if (!base.hire.value) throw new Error('Date d\'entrée requise');
+          if (emp && !base.reason.value.trim()) throw new Error('Indiquez un motif pour que la modification soit tracée dans le journal');
+          const data = { matricule: emp ? emp.matricule : mat, name: base.name.value.trim(), hire: base.hire.value, exit: base.exit.value || null, notes: base.notes.value.trim(), source: emp ? emp.source : 'manual' };
+          for (const k in inp) { const v = inp[k].value.trim(); data[k] = k === 'children' ? (v === '' ? null : parseInt(v, 10)) : v; }
+          if (emp) { data.locked = true; data.profileLocked = true; }
+          app.store.append('employee.set', id, data, base.reason.value.trim());
+          app.newEmp = false; app.editStaff = false;
+          toast(emp ? 'Fiche modifiée' : 'Fiche créée');
+          if (!emp) go('staff/' + encodeURIComponent(id));
+        }) }, 'Enregistrer'),
+        h('button', { onclick: () => { app.newEmp = false; app.editStaff = false; render(); } }, 'Annuler')));
+  }
+
+  function viewStaffFile(id) {
+    const st = app.store.state();
+    const e = st.employees.get(id);
+    if (!e) return h('div', { class: 'card' }, 'Fiche introuvable. ', h('a', { href: '#/staff' }, 'Retour à la liste'));
+    const x = employeesInfo().find(i => i.e.id === id);
+    const hire = e.hire ? Dates.parse(e.hire) : null;
+    const years = hire && hire <= app.today ? Dates.fullYears(hire, app.today) : null;
+    const miss = missingOf(e);
+    return h('div', null,
+      h('div', { class: 'top' }, h('div', null, h('p', { class: 'sub', style: 'margin-bottom:10px' }, h('a', { href: '#/staff' }, '← Salariés')),
+        h('div', { class: 'profile' }, h('span', { class: 'avatar lg' }, initials(e.name)),
+          h('div', null, h('h1', null, e.name, staffStatus(x)), h('div', { class: 'muted' }, 'Matricule ' + e.matricule + (e.job ? ' · ' + e.job : '') + ' · entrée le ' + Dates.fr(e.hire) + (e.exit ? ' · sortie le ' + Dates.fr(e.exit) : '')),
+            h('div', { style: 'margin-top:6px' }, years != null ? h('span', { class: 'pill-chip' }, years + (years > 1 ? ' ans' : ' an') + ' d\'ancienneté') : null, e.profileLocked ? h('span', { class: 'chip lock' }, 'fiche corrigée dans le portail') : null)))),
+        h('div', { class: 'actions', style: 'margin-top:0' }, h('button', { onclick: () => go('employee/' + encodeURIComponent(id)) }, 'Voir les congés'),
+          h('button', { class: 'primary', onclick: () => { app.editStaff = !app.editStaff; render(); } }, 'Modifier la fiche'))),
+      app.editStaff ? staffForm(e) : null,
+      miss.length ? h('div', { class: 'alert' }, 'À compléter : ' + miss.map(k => ({ cin: 'CIN', cnss: 'N° CNSS', birth: 'date de naissance', family: 'situation familiale', contract: 'contrat', job: 'poste' })[k]).join(', ')) : null,
+      PROFILE_FIELDS.map(([title, fields]) => h('div', { class: 'card' }, h('h2', null, title),
+        h('div', { class: 'dl' }, fields.map(([k, label, type]) => h('div', null, h('small', null, label), showVal(e, k, type)))))),
+      e.notes ? h('div', { class: 'card' }, h('h2', null, 'Notes'), h('p', { style: 'white-space:pre-wrap;margin:0' }, e.notes)) : null,
+      h('div', { class: 'card' }, h('h2', null, 'Bulletins de paie & salaire'),
+        h('p', { class: 'muted', style: 'margin:0' }, 'À venir : import des fiches de paie pour récupérer salaire, CNSS et autres informations, et suivre la masse salariale.')));
+  }
+
   // ---------- calendrier (mois / année) ----------
   function viewCalendar() {
     const st = app.store.state();
@@ -455,7 +592,8 @@
       head2.push(h('th', { class: 'name' }, 'Salarié'), h('th', { class: 'tot', title: 'Jours de congé annuel pris dans le mois' }, 'CP'));
     }
     days.forEach(d => {
-      const th = h('th', { class: (Dates.isWorkday(d) ? '' : 'we') + (Dates.iso(d) === todayIso() ? ' today' : '') }, d.getUTCDate());
+      const dIso = Dates.iso(d), isH = st.holidays.has(dIso) && Dates.isWorkday(d);
+      const th = h('th', { class: (isH ? 'hol' : Dates.isWorkday(d) ? '' : 'we') + (dIso === todayIso() ? ' today' : ''), title: isH ? st.holidays.get(dIso) || 'Jour férié' : null }, d.getUTCDate());
       head2.push(th);
     });
 
@@ -467,10 +605,10 @@
         const iso = Dates.iso(d);
         const a = mm.get(iso);
         const off = (e.hire && iso < e.hire) || (e.exit && iso > e.exit);
-        if (a) return h('td', { class: (a.cp ? 'cp' : 'oth') + (a.half ? ' half' : ''), title: TYPES[a.abs.type].label + ' · ' + Dates.fr(a.abs.start) + ' → ' + Dates.fr(a.abs.end) + ' (' + fmt(a.abs.days) + ' j)' + (a.half ? ' · demi-journée' : ''), onclick: () => { app.keepAbsForm = true; app.absForm = { abs: a.abs }; go('employee/' + encodeURIComponent(e.id)); } }, a.code);
+        if (a) return h('td', { class: 't-' + a.abs.type + (a.half ? ' half' : ''), title: TYPES[a.abs.type].label + ' · ' + Dates.fr(a.abs.start) + ' → ' + Dates.fr(a.abs.end) + ' (' + fmt(a.abs.days) + ' j)' + (a.half ? ' · demi-journée' : ''), onclick: () => { app.keepAbsForm = true; app.absForm = { abs: a.abs }; go('employee/' + encodeURIComponent(e.id)); } }, a.code);
         if (off) return h('td', { class: 'off' });
         if (!Dates.isWorkday(d)) return h('td', { class: 'we' });
-        if (st.holidays.has(iso)) return h('td', { class: 'hol', title: st.holidays.get(iso) || 'Jour férié' }, 'F');
+        if (st.holidays.has(iso)) return h('td', { class: 'hol', title: (st.holidays.get(iso) || 'Jour férié') + ' (férié)' }, 'F');
         return h('td', { class: 'free', title: 'Ajouter une absence le ' + Dates.fr(iso), onclick: () => { app.keepAbsForm = true; app.absForm = { new: true, prefill: { start: iso, end: iso } }; go('employee/' + encodeURIComponent(e.id)); } });
       });
       return h('tr', null, h('td', { class: 'name', title: e.name }, h('a', { href: '#/employee/' + encodeURIComponent(e.id) }, e.name)), h('td', { class: 'tot' + (cp ? '' : ' dim') }, fmt(cp)), cells);
@@ -484,8 +622,9 @@
     const wrap = h('div', { class: 'card cal ' + mode },
       emps.length ? h('table', null, h('thead', null, h('tr', null, head1), mode === 'month' ? h('tr', null, head2) : h('tr', null, head2)), h('tbody', null, body)) : h('div', { class: 'muted' }, 'Aucun salarié sur cette période.'),
       h('div', { class: 'legend' },
-        h('span', null, h('i', { style: 'background:var(--accent)' }), 'C congé annuel'), h('span', null, h('i', { style: 'background:var(--bad-soft);border:1px solid var(--bad)' }), 'M maladie · Mt maternité · P paternité · E événement · S sans solde · R récupération · A absence'),
-        h('span', null, h('i', { style: 'background:var(--warn-soft);border:1px solid var(--warn)' }), 'F jour férié'), h('span', null, h('i', { style: 'background:var(--sand-soft)' }), 'week-end'), h('span', null, 'Cliquez sur une case libre pour ajouter une absence, sur une absence pour la modifier.')));
+        Object.keys(TYPES).map(k => h('span', null, h('i', { class: 'sw-' + k }), TYPES[k].code + ' ' + TYPES[k].label)),
+        h('span', null, h('i', { class: 'sw-hol' }), 'F jour férié'), h('span', null, h('i', { style: 'background:var(--sand-soft)' }), 'week-end'),
+        h('span', null, 'Cliquez sur une case libre pour ajouter une absence, sur une absence pour la modifier.')));
     if (mode === 'year' && y === app.today.getUTCFullYear()) setTimeout(() => { const t = wrap.querySelector('th.today'); if (t) wrap.scrollLeft = Math.max(0, t.offsetLeft - wrap.clientWidth / 2); }, 0);
     return h('div', null,
       h('div', { class: 'top' }, h('div', null, h('h1', null, 'Calendrier'), h('p', { class: 'sub' }, mode === 'year' ? 'Année ' + y : MONTHS[m] + ' ' + y)),
@@ -501,6 +640,7 @@
   function readFile(f) { return new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result)); r.onerror = () => rej(r.error); r.readAsText(f); }); }
   function setSource(det) {
     if (det.role === 'list') app.importSources.list = det.data;
+    else if (det.role === 'staff') app.importSources.staff = det.data;
     else if (det.role === 'reliq') app.importSources.reliq = det.data;
     else if (det.role === 'calendar') app.importSources.calendars[det.year] = det.data;
     else return false;
@@ -512,7 +652,8 @@
     const years = Object.keys(src.calendars).sort();
     const populated = app.store.state().employees.size > 0;
     const status = h('div', null,
-      h('div', null, src.list ? '✓ Liste du personnel : ' + src.list.employees.length + ' salariés' : '○ Liste du personnel (Matricule / Employé / Date d\'entrée)'),
+      h('div', null, src.list ? '✓ Liste du personnel : ' + src.list.employees.length + ' salariés' : '○ Liste du personnel (Matricule / Employé / Date d\'entrée) — facultative si la fiche des salariés a matricule et date d\'entrée'),
+      h('div', null, src.staff ? '✓ Fiche des salariés : ' + src.staff.employees.length + ' lignes' : '○ Fiche des salariés (colonne Contrat, CIN, CNSS…)'),
       h('div', null, src.reliq ? '✓ Feuille de calcul brut (reliquats) : ' + src.reliq.employees.length + ' lignes' : '○ Feuille de calcul brut (reliquats) — facultative mais utile pour le reliquat de départ'),
       h('div', null, years.length ? '✓ Calendriers : ' + years.join(', ') : '○ Calendriers de congés (un par année)'));
     const input = h('input', { type: 'file', multiple: true, accept: '.csv,text/csv' });
@@ -538,8 +679,8 @@
           h('button', { onclick: guard(fetchFromGoogle) }, 'Lire depuis Google Sheets')),
         h('div', { style: 'margin-top:12px' }, status)),
       h('div', { class: 'card' }, h('h2', null, '2. Analyser les changements'),
-        h('div', { class: 'actions' }, h('button', { class: 'primary', onclick: guard(async () => { if (!src.list) await fetchFromGoogle(); // rien de chargé : lecture directe depuis les feuilles
-            app.importPlan = Importer.plan({ list: app.importSources.list, reliq: app.importSources.reliq, calendars: Object.values(app.importSources.calendars) }, app.store.state(), app.today); render(); }) }, 'Analyser')),
+        h('div', { class: 'actions' }, h('button', { class: 'primary', onclick: guard(async () => { if (!src.list && !src.staff) await fetchFromGoogle(); // rien de chargé : lecture directe depuis les feuilles
+            app.importPlan = Importer.plan({ list: app.importSources.list, staff: app.importSources.staff, reliq: app.importSources.reliq, calendars: Object.values(app.importSources.calendars) }, app.store.state(), app.today); render(); }) }, 'Analyser')),
         rep),
       app.importPlan && app.importPlan.changes ? h('div', { class: 'card' }, h('h2', null, '3. Appliquer'),
         h('p', null, app.importPlan.changes + ' changement(s) seront ajoutés au journal. Rien n\'est supprimé : tout reste annulable par une correction.'),
@@ -561,26 +702,28 @@
   function sourcesCard() {
     const s = app.store.state().settings.sources;
     const inp = (val, ph) => h('input', { value: val, placeholder: ph || 'https://docs.google.com/spreadsheets/d/…/edit?gid=…' });
+    const staff = inp(sheetUrl(s.staffSheetId, s.staffGid));
     const list = inp(sheetUrl(s.listSheetId, s.listGid)), reliq = inp(sheetUrl(s.reliqSheetId, s.reliqGid));
     const years = Object.keys(s.calendarGids).sort();
     const cals = years.map(y => [y, inp(sheetUrl(s.calendarSheetId, s.calendarGids[y]))]);
     const newY = h('input', { type: 'number', placeholder: 'Année (ex. 2027)', style: 'max-width:160px' }), newU = inp('');
     return h('div', { class: 'card' }, h('h2', null, 'Où sont vos feuilles ?'),
       h('p', { class: 'muted' }, 'Collez le lien de chaque onglet (copié depuis la barre d\'adresse de Google Sheets, avec « gid= » à la fin). Le compte Google connecté doit avoir accès aux classeurs. Les calendriers doivent tous être dans le même classeur.'),
+      field('Fiche des salariés (colonne Contrat : actif ou non, CIN, CNSS…)', staff),
       field('Liste du personnel (Matricule / Employé / Date d\'entrée)', list),
       field('Calcul brut (reliquats)', reliq),
       cals.map(([y, i]) => field('Calendrier ' + y, i)),
       h('div', { class: 'row' }, field('Ajouter une année', newY), field('Lien de l\'onglet', newU)),
       h('div', { class: 'actions' },
         h('button', { onclick: guard(async () => {
-          const L = parseSheetUrl(list.value), R = parseSheetUrl(reliq.value);
-          if (!L) throw new Error('Le lien de la liste du personnel est requis');
+          const L = parseSheetUrl(list.value), R = parseSheetUrl(reliq.value), S = parseSheetUrl(staff.value);
+          if (!L && !S) throw new Error('Indiquez le lien de la fiche des salariés ou de la liste du personnel');
           const cg = {}; let calId = null;
           const add = (y, u) => { const p = parseSheetUrl(u.value); if (!p) return; if (calId && calId !== p.id) throw new Error('Les calendriers doivent être dans le même classeur'); calId = p.id; cg[y] = p.gid; };
           cals.forEach(([y, i]) => add(y, i));
           if (newU.value.trim()) { if (!/^\d{4}$/.test(newY.value)) throw new Error('Indiquez l\'année du calendrier ajouté'); add(newY.value, newU); }
           if (!calId) throw new Error('Au moins un calendrier est requis');
-          app.store.append('settings.set', 'settings', { sources: { listSheetId: L.id, listGid: L.gid, reliqSheetId: R ? R.id : '', reliqGid: R ? R.gid : '0', calendarSheetId: calId, calendarGids: cg } }, 'Sources d\'import modifiées');
+          app.store.append('settings.set', 'settings', { sources: { staffSheetId: S ? S.id : '', staffGid: S ? S.gid : '0', listSheetId: L ? L.id : '', listGid: L ? L.gid : '0', reliqSheetId: R ? R.id : '', reliqGid: R ? R.gid : '0', calendarSheetId: calId, calendarGids: cg } }, 'Sources d\'import modifiées');
           toast('Sources enregistrées');
         }) }, 'Enregistrer les sources'),
         app.auth ? h('span', { class: 'chip import' }, 'Google connecté')
@@ -599,9 +742,15 @@
     const s = app.store.state().settings.sources;
     const hint = e => /\b(403|404)\b/.test(e.message) ? e.message + ' — classeur non partagé avec ce compte, ou API Google Sheets non activée dans votre projet Google Cloud' : e.message;
     const get = async (id, gid) => { try { return await Sheets.fetchRowsViaApi(app.auth.getToken, id, gid); } catch (e) { throw new Error(hint(e)); } };
-    const list = Sheets.detect(await get(s.listSheetId, s.listGid));
-    if (list.role !== 'list') throw new Error('L\'onglet « Liste Personnel » n\'a pas le format attendu');
-    app.importSources.list = list.data;
+    if (s.staffSheetId) {
+      try { app.importSources.staff = Sheets.parseStaffRows(await get(s.staffSheetId, s.staffGid)); }
+      catch (e) { toast('Fiche des salariés : ' + e.message, true); }
+    }
+    if (s.listSheetId) {
+      try { const list = Sheets.detect(await get(s.listSheetId, s.listGid)); if (list.role === 'list' || list.role === 'staff') app.importSources.list = list.role === 'list' ? list.data : { employees: list.data.employees.filter(x => x.matricule != null && x.hire).map(x => ({ matricule: x.matricule, name: x.name, hire: x.hire })) }; else throw new Error('format inattendu'); }
+      catch (e) { if (!app.importSources.staff) throw new Error('Liste du personnel : ' + e.message); toast('Liste du personnel : ' + e.message, true); }
+    }
+    if (!app.importSources.list && !app.importSources.staff) throw new Error('Aucune feuille de salariés lue');
     if (s.reliqSheetId) try { const r = Sheets.detect(await get(s.reliqSheetId, s.reliqGid)); if (r.role === 'reliq') app.importSources.reliq = r.data; } catch (e) { toast('Reliquats : ' + e.message, true); }
     for (const y of Object.keys(s.calendarGids)) {
       try { const c = Sheets.detect(await get(s.calendarSheetId, s.calendarGids[y])); if (c.role === 'calendar') app.importSources.calendars[c.year] = c.data; }
@@ -613,8 +762,18 @@
   function importReport(plan) {
     const r = plan.report;
     const list = (title, arr, cls) => arr.length ? h('details', { open: arr.length <= 6 }, h('summary', null, title + ' (' + arr.length + ')'), arr.map(x => h('div', { class: cls ? 'alert ' + cls : '' }, x))) : null;
+    const sf = r.staff;
+    const settings = app.store.state().settings;
+    const staffBox = sf ? h('div', { class: 'card', style: 'box-shadow:none;border:1px solid var(--line)' }, h('h2', null, 'Fiche des salariés'),
+      h('div', null, sf.counts.actifs + ' actif(s) · ' + sf.counts.sortis + ' sorti(s)' + (sf.counts.aPreciser ? ' · ' + sf.counts.aPreciser + ' à préciser (type de contrat inconnu)' : '') + ' sur ' + sf.total + ' ligne(s)'),
+      h('p', { class: 'muted', style: 'margin:8px 0 4px' }, 'Types de contrat trouvés (réglables ensuite dans Salariés → Types de contrat) :'),
+      Object.keys(sf.contracts).map(c => { const a = Projection.contractActive(settings, c === '(vide)' ? '' : c); return h('span', { class: 'chip ' + (a === true ? 'ok' : a === false ? 'bad' : 'warnc') }, c + ' · ' + sf.contracts[c] + ' → ' + (a === true ? 'actif' : a === false ? 'sorti' : 'à préciser')); }),
+      h('p', { class: 'muted', style: 'margin:10px 0 4px' }, 'Colonnes reconnues : ' + Object.keys(sf.columns).map(k => sf.columns[k].label + ' (« ' + sf.columns[k].header + ' »)').join(', ')),
+      sf.unknownHeaders.length ? h('p', { class: 'muted', style: 'margin:0' }, 'Colonnes non utilisées : ' + sf.unknownHeaders.join(', ')) : null) : null;
     return h('div', null,
+      staffBox,
       plan.changes ? null : h('div', { class: 'alert ok' }, 'Rien à importer : le portail est déjà à jour avec les feuilles.'),
+      list('Fiches complétées (CIN, CNSS, contrat…)', r.profiles),
       list('Salariés à créer', r.newEmployees), list('Salariés à mettre à jour', r.changedEmployees), list('Reliquats de départ', r.openings),
       list('Absences à ajouter', r.addedAbsences), list('Absences à retirer (retirées de la feuille)', r.removedAbsences),
       r.holidays ? h('div', null, r.holidays + ' jour(s) férié(s) à ajouter') : null,
@@ -642,8 +801,6 @@
       effectiveFrom: f.from.value, label: f.label.value.trim(), reason: f.reason.value.trim(),
       values: { baseAnnual: parseFloat(f.baseAnnual.value), seniorityStep: parseFloat(f.seniorityStep.value), seniorityBonus: parseFloat(f.seniorityBonus.value), maxAnnual: parseFloat(f.maxAnnual.value), seniorityMethod: f.method.value, monthMode: f.mode.value }
     });
-    const hf = { date: h('input', { type: 'date' }), label: h('input', { placeholder: 'ex. Aïd al-Fitr (date hijri)' }) };
-    const hols = Array.from(st.holidays.keys()).sort().reverse();
     return h('div', null, h('h1', null, 'Règles & jours fériés'),
       h('p', { class: 'sub' }, 'Chaque changement de règle est daté, tracé, et simulé avant application.'),
       h('div', { class: 'card' }, h('h2', null, 'Règles en vigueur au ' + Dates.fr(app.today)),
@@ -670,11 +827,52 @@
         app.sim ? h('div', { style: 'margin-top:14px' }, h('h2', null, 'Impact simulé (à partir du ' + Dates.fr(app.sim.data.effectiveFrom) + ')'),
           table(['Mat.', 'Salarié', { t: 'Écart solde à ce jour', n: true }, { t: 'Écart fin d\'année', n: true }, { t: 'Nouveau solde', n: true }], app.sim.rows.map(r => h('tr', null, h('td', null, r.matricule), h('td', null, r.name), h('td', { class: 'n ' + (r.deltaAjd < 0 ? 'neg' : r.deltaAjd > 0 ? 'pos' : 'muted') }, r.deltaAjd ? signed(r.deltaAjd) : '0'), h('td', { class: 'n' }, r.deltaYearEnd ? signed(r.deltaYearEnd) : '0'), h('td', { class: 'n' }, fmt(r.soldeAjdAfter))))),
           h('p', { class: 'muted' }, 'Aucune donnée n\'est modifiée tant que vous n\'avez pas cliqué sur « Appliquer ».')) : null),
-      h('div', { class: 'card' }, h('h2', null, 'Jours fériés'),
-        h('p', { class: 'muted' }, 'À mettre à jour chaque début d\'année : les fêtes religieuses suivent le calendrier hijri et varient d\'une année à l\'autre.'),
-        h('div', { class: 'row' }, field('Date', hf.date), field('Libellé', hf.label), h('div', null, h('button', { onclick: guard(async () => { if (!hf.date.value) throw new Error('Date requise'); app.store.append('holiday.set', hf.date.value, { label: hf.label.value.trim(), kind: 'manual' }, 'Férié ajouté'); toast('Jour férié ajouté'); }) }, 'Ajouter'))),
-        hols.length ? h('details', { open: false }, h('summary', null, hols.length + ' jour(s) férié(s) enregistré(s)'),
-          table(['Date', 'Libellé', ''], hols.map(d => h('tr', null, h('td', null, Dates.fr(d)), h('td', null, st.holidays.get(d)), h('td', { class: 'n' }, h('button', { class: 'small danger', onclick: () => app.store.append('holiday.del', d, {}, 'Férié supprimé') }, 'Supprimer')))))) : null));
+      holidaysCard());
+  }
+
+  const KIND_LABEL = k => k === 'manual' ? 'Saisi' : k === 'table' ? 'Tableau' : k === 'import' ? 'Calendrier importé' : String(k).split('+').map(x => x === 'fr' ? 'France' : x === 'ma' ? 'Maroc' : x).join(' + ');
+  function holidaysCard() {
+    const st = app.store.state();
+    const hr = st.settings.holidayRules, s = st.settings.sources;
+    const year = app.holYear || String(app.today.getUTCFullYear());
+    const years = []; for (let y = st.settings.startYear; y <= app.today.getUTCFullYear() + 2; y++) years.push(String(y));
+    const hols = Array.from(st.holidays.keys()).filter(d => d.startsWith(year)).sort();
+    const hf = { date: h('input', { type: 'date' }), label: h('input', { placeholder: 'ex. Aïd al-Fitr' }) };
+    const paste = h('textarea', { placeholder: 'Collez ici votre tableau (une ligne par fête : date + nom, séparés par tabulation, « ; » ou espace).\nex. 20/03/2026   Aïd al-Fitr\n      27 mai 2026 ; Aïd al-Adha' });
+    const link = h('input', { value: sheetUrl(s.holidaySheetId, s.holidayGid), placeholder: 'Lien de l\'onglet Google Sheets du tableau des fêtes' });
+    const apply = items => {
+      const have = st.holidays;
+      const fresh = items.filter(i => have.get(i.date) !== i.label);
+      if (!items.length) throw new Error('Aucune date reconnue dans le tableau (formats : 20/03/2026, 2026-03-20, 20 mars 2026)');
+      fresh.forEach(i => app.store.append('holiday.set', i.date, { label: i.label, kind: 'table' }, 'Tableau des jours fériés'));
+      toast(fresh.length + ' jour(s) férié(s) ajouté(s) ou mis à jour (' + (items.length - fresh.length) + ' déjà à jour)');
+    };
+    const setRule = (k, v) => app.store.append('settings.set', 'settings', { holidayRules: Object.assign({}, hr, { [k]: v }) }, 'Jours fériés programmés : ' + (k === 'fr' ? 'France' : 'Maroc (civils)') + (v ? ' activés' : ' désactivés'));
+    return h('div', { class: 'card' }, h('h2', null, 'Jours fériés'),
+      h('p', { class: 'muted' }, 'Les jours fériés ne sont pas décomptés des congés (lundi-vendredi). Ils s\'affichent en jaune dans le calendrier.'),
+      bySwitch('Programmer automatiquement les jours fériés français (chaque année)', !!hr.fr, v => setRule('fr', v)),
+      bySwitch('Programmer les fêtes civiles marocaines à date fixe (11 janvier, 30 juillet, 14, 20 et 21 août, 6 et 18 novembre)', !!hr.maCivil, v => setRule('maCivil', v)),
+      h('h3', { style: 'margin:16px 0 4px' }, 'Fêtes religieuses marocaines (calendrier hijri)'),
+      h('p', { class: 'muted', style: 'margin:0 0 8px' }, 'Leurs dates changent chaque année : indiquez votre tableau, par lien Google Sheets ou en le collant.'),
+      field('Lien du tableau (Google Sheets)', link),
+      h('div', { class: 'actions' },
+        h('button', { onclick: guard(async () => {
+          const p = parseSheetUrl(link.value);
+          if (!p) throw new Error('Collez le lien de l\'onglet');
+          app.store.append('settings.set', 'settings', { sources: { holidaySheetId: p.id, holidayGid: p.gid } }, 'Source du tableau des fériés');
+          if (!app.auth) await connectGoogle();
+          apply(Holidays.parseTable(await Sheets.fetchRowsViaApi(app.auth.getToken, p.id, p.gid)));
+        }) }, 'Enregistrer le lien et lire le tableau')),
+      field('…ou coller le tableau', paste),
+      h('div', { class: 'actions' }, h('button', { onclick: guard(async () => apply(Holidays.parseTable(paste.value.split(/\r?\n/)))) }, 'Importer le tableau collé')),
+      h('h3', { style: 'margin:16px 0 4px' }, 'Ajouter un jour'),
+      h('div', { class: 'row' }, field('Date', hf.date), field('Libellé', hf.label), h('div', null, h('button', { onclick: guard(async () => { if (!hf.date.value) throw new Error('Date requise'); app.store.append('holiday.set', hf.date.value, { label: hf.label.value.trim(), kind: 'manual' }, 'Férié ajouté'); toast('Jour férié ajouté'); }) }, 'Ajouter'))),
+      h('div', { class: 'top', style: 'margin:16px 0 6px;align-items:center' }, h('h3', { style: 'margin:0' }, hols.length + ' jour(s) en ' + year),
+        seg(years.map(y => [y, y]), year, y => { app.holYear = y; render(); }, 'Année')),
+      hols.length ? table(['Date', 'Jour', 'Libellé', 'Origine', ''], hols.map(d => h('tr', null, h('td', null, Dates.fr(d)),
+        h('td', { class: 'muted' }, ['dim', 'lun', 'mar', 'mer', 'jeu', 'ven', 'sam'][Dates.parse(d).getUTCDay()]), h('td', null, st.holidays.get(d)),
+        h('td', null, h('span', { class: 'chip' }, KIND_LABEL(st.holidayKinds.get(d)))),
+        h('td', { class: 'n' }, h('button', { class: 'small danger', onclick: () => app.store.append('holiday.del', d, {}, 'Férié supprimé') }, 'Supprimer'))))) : h('div', { class: 'muted' }, 'Aucun jour férié pour ' + year + '.'));
   }
 
   // ---------- journal ----------
@@ -820,13 +1018,13 @@
     });
     window.addEventListener('hashchange', () => {
       if (app.keepAbsForm) app.keepAbsForm = false; else app.absForm = null;
-      app.newEmp = false; app.editEmp = false; render();
+      app.newEmp = false; app.editEmp = false; app.editStaff = false; render();
     });
     document.getElementById('main').addEventListener('focusout', () => {
       setTimeout(() => { if (app.pendingRender && !formFocused()) safeRender(); }, 0);
     });
     const si = document.getElementById('search');
-    const doSearch = () => { app.q = si.value; if (route().name !== 'employees') go('employees'); else render(); };
+    const doSearch = () => { app.q = si.value; if (!['employees', 'staff'].includes(route().name)) go('employees'); else render(); };
     si.addEventListener('input', doSearch);
     si.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); doSearch(); } });
     document.getElementById('searchBtn').addEventListener('click', doSearch);

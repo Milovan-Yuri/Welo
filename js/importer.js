@@ -15,13 +15,36 @@
     const events = [];
     const rep = {
       newEmployees: [], changedEmployees: [], openings: [], addedAbsences: [], removedAbsences: [],
-      conflicts: [], holidays: 0, warnings: [], ignored: { A: 0, D: 0 }
+      conflicts: [], holidays: 0, warnings: [], ignored: { A: 0, D: 0 }, profiles: [], staff: null
     };
     const list = sources.list;
     const calendars = (sources.calendars || []).slice().sort((a, b) => a.year - b.year);
-    if (!list || !list.employees.length) throw new Error('Liste du personnel manquante : indiquez le fichier « Liste Personnel »');
+    const staff = sources.staff && sources.staff.employees.length ? sources.staff : null;
+    const people = list ? list.employees.slice() : [];
+    if (!people.length && !(staff && staff.employees.some(e => e.matricule != null && e.hire))) throw new Error('Liste du personnel manquante : indiquez la feuille « Liste Personnel » ou la fiche des salariés (avec matricule et date d\'entrée)');
     if (!calendars.length) throw new Error('Aucun calendrier de congés fourni');
     const startYear = st.settings.startYear;
+
+    // Fiche des salariés : rattachée à la liste par matricule, sinon par date d'entrée puis nom
+    const links = new Map();
+    if (staff) {
+      for (const S of staff.employees) {
+        let P = S.matricule != null ? people.find(p => p.matricule === S.matricule) : null;
+        if (!P && S.matricule == null) P = Match.findMatch({ name: S.name, hire: S.hire }, people.filter(p => !links.has(p)));
+        if (!P && S.matricule != null && S.hire) { P = { matricule: S.matricule, name: S.name, hire: S.hire, fromStaff: true }; people.push(P); }
+        if (!P) { rep.warnings.push(S.name + ' : fiche salarié non rattachée (ni matricule trouvé, ni correspondance dans la liste) — ignorée'); continue; }
+        if (links.has(P)) { rep.warnings.push(S.name + ' : plusieurs lignes pour le matricule ' + P.matricule + ' — la première est retenue'); continue; }
+        links.set(P, S);
+      }
+      people.sort((a, b) => a.matricule - b.matricule);
+      const act = { actifs: 0, sortis: 0, aPreciser: 0 };
+      for (const S of staff.employees) {
+        const c = Projection.contractActive(st.settings, S.profile.contract);
+        const out = (S.exit && Dates.iso(S.exit) < Dates.iso(today));
+        if (out || c === false) act.sortis++; else if (c === true || (c == null && !S.profile.contract)) act.actifs++; else act.aPreciser++;
+      }
+      rep.staff = { columns: staff.columns, unknownHeaders: staff.unknownHeaders, contracts: staff.contracts, counts: act, total: staff.employees.length };
+    }
 
     // Jours fériés présents dans les calendriers
     const holidays = new Set(st.holidays.keys());
@@ -33,18 +56,29 @@
       rep.ignored.D += cal.ignored ? cal.ignored.D : 0;
     }
 
-    for (const L of list.employees) {
+    for (const L of people) {
       const id = 'emp-' + L.matricule;
       const hireIso = L.hire ? Dates.iso(L.hire) : null;
       const ex = st.employees.get(id);
+      const S = links.get(L);
+      const prof = S ? Object.assign({}, S.profile, S.exit ? { exit: Dates.iso(S.exit) } : {}) : {};
       if (!ex) {
-        events.push({ type: 'employee.set', entityId: id, data: { matricule: L.matricule, name: L.name, hire: hireIso, source: 'import' } });
+        events.push({ type: 'employee.set', entityId: id, data: Object.assign({ matricule: L.matricule, name: L.name, hire: hireIso, source: 'import' }, prof) });
         rep.newEmployees.push(L.name);
       } else if (ex.name !== L.name || ex.hire !== hireIso) {
         if (ex.locked) rep.conflicts.push(L.name + ' : fiche modifiée dans le portail, la feuille diffère (nom/date d\'entrée) — conservée telle quelle');
         else {
           events.push({ type: 'employee.set', entityId: id, data: { name: L.name, hire: hireIso } });
           rep.changedEmployees.push(ex.name + (ex.name !== L.name ? ' → ' + L.name : '') + (ex.hire !== hireIso ? ' (entrée ' + Dates.fr(ex.hire) + ' → ' + Dates.fr(hireIso) + ')' : ''));
+        }
+      }
+      if (ex && S) {
+        const diff = {};
+        for (const k in prof) if (ex[k] !== prof[k]) diff[k] = prof[k];
+        const keys = Object.keys(diff);
+        if (keys.length) {
+          if (ex.profileLocked) rep.conflicts.push(L.name + ' : fiche modifiée dans le portail, la feuille diffère (' + keys.join(', ') + ') — conservée telle quelle');
+          else { events.push({ type: 'employee.set', entityId: id, data: diff }); rep.profiles.push(L.name + ' : ' + keys.join(', ')); }
         }
       }
       const cur = { id, name: L.name, hire: L.hire };
@@ -125,13 +159,13 @@
     }
 
     const total = rep.newEmployees.length + rep.changedEmployees.length + rep.openings.length +
-      rep.addedAbsences.length + rep.removedAbsences.length + rep.holidays;
+      rep.addedAbsences.length + rep.removedAbsences.length + rep.holidays + rep.profiles.length;
     if (total) {
       events.push({
         type: 'import.run', entityId: 'import-' + Dates.iso(today), reason: 'Import des feuilles',
         data: {
           summary: rep.newEmployees.length + ' salarié(s) créé(s), ' + rep.changedEmployees.length + ' modifié(s), ' +
-            rep.addedAbsences.length + ' absence(s) ajoutée(s), ' + rep.removedAbsences.length + ' retirée(s), ' + rep.holidays + ' férié(s)'
+            rep.addedAbsences.length + ' absence(s) ajoutée(s), ' + rep.removedAbsences.length + ' retirée(s), ' + rep.holidays + ' férié(s), ' + rep.profiles.length + ' fiche(s) complétée(s)'
         }
       });
     }
