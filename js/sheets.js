@@ -124,6 +124,7 @@
     ['prenom', /^prenoms?$/, 'Prénom'],
     ['nom', /^nom$/, 'Nom'],
     ['name', /^(employe|nom (et|&) prenom|prenom (et|&) nom|nom complet|salarie|collaborateur)/, 'Nom complet'],
+    ['companyEntry', /date.*(entree|embauche).*(societe|entreprise|actuelle|transfert)|(entree|embauche).*(societe|transfert)/, 'Entrée dans la société'],
     ['hire', /date.*(entree|embauche|recrutement)/, 'Date d\'entrée'],
     ['exit', /date.*(sortie|depart)/, 'Date de sortie'],
     ['contractEnd', /date.*fin/, 'Fin de contrat'],
@@ -176,6 +177,7 @@
       }
       const birth = Dates.parse(cell(r, 'birth')); if (birth) profile.birth = Dates.iso(birth);
       const cend = Dates.parse(cell(r, 'contractEnd')); if (cend) profile.contractEnd = Dates.iso(cend);
+      const cent = Dates.parse(cell(r, 'companyEntry')); if (cent) profile.companyEntry = Dates.iso(cent);
       const ch = cell(r, 'children'); if (ch !== '') { const n = parseNum(ch); if (n != null) profile.children = n; }
       employees.push({ matricule: mat, name, hire, exit, profile });
       const c = profile.contract || '(vide)';

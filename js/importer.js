@@ -22,7 +22,6 @@
     const staff = sources.staff && sources.staff.employees.length ? sources.staff : null;
     const people = list ? list.employees.slice() : [];
     if (!people.length && !(staff && staff.employees.some(e => e.matricule != null && e.hire))) throw new Error('Liste du personnel manquante : indiquez la feuille « Liste Personnel » ou la fiche des salariés (avec matricule et date d\'entrée)');
-    if (!calendars.length) throw new Error('Aucun calendrier de congés fourni');
     const startYear = st.settings.startYear;
 
     // Fiche des salariés : rattachée à la liste par matricule, sinon par date d'entrée puis nom

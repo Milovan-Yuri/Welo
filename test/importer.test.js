@@ -223,6 +223,21 @@ const apply = (store, p) => store.appendMany(p.events);
     assert.strictEqual(e.contract, 'CDI'); assert.strictEqual(e.cin, 'AB1'); assert.strictEqual(e.cnss, '555');
   });
 
+  await t('sans calendrier : fiche salariés + historique importables (date d\'entrée initiale conservée, transfert en plus)', async () => {
+    const s = await fresh();
+    const csv = require('../js/csv');
+    const staff = Sheets.parseStaffRows(csv.parse('Société,Matricule,Nom,Date d\'entrée société,Contrat\nHoreca Export,1,BOUNNA ABDELHAMID,01/07/2019,CDI\n'));
+    assert.strictEqual(staff.employees[0].profile.companyEntry, '2019-07-01');
+    assert.ok(staff.employees[0].hire === null);
+    const src = { list: sources().list, reliq: sources().reliq, staff, calendars: [] };
+    const p = Importer.plan(src, s.state(), TODAY);
+    s.appendMany(p.events);
+    const e = s.state().employees.get('emp-1');
+    assert.strictEqual(e.hire, '2013-12-09');
+    assert.strictEqual(e.companyEntry, '2019-07-01');
+    assert.ok(e.history && e.history[2019]);
+  });
+
   await t('liste absente : import refusé avec un message clair', async () => {
     const s = await fresh();
     assert.throws(() => Importer.plan({ calendars: sources().calendars }, s.state(), TODAY), /Liste du personnel/);

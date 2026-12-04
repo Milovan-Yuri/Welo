@@ -450,7 +450,7 @@
     category: ['Cadre', 'Agent de maîtrise', 'Employé', 'Ouvrier', 'Dirigeant']
   };
   const PROFILE_FIELDS = [
-    ['Emploi', [['company', 'Société', 'list'], ['job', 'Poste / qualification'], ['dept', 'Service'], ['category', 'Statut', 'list'], ['contract', 'Contrat', 'list'], ['contractEnd', 'Fin de contrat', 'date']]],
+    ['Emploi', [['company', 'Société', 'list'], ['companyEntry', 'Entrée dans la société actuelle (transfert)', 'date'], ['job', 'Poste / qualification'], ['dept', 'Service'], ['category', 'Statut', 'list'], ['contract', 'Contrat', 'list'], ['contractEnd', 'Fin de contrat', 'date']]],
     ['Identité', [['birth', 'Date de naissance', 'date'], ['nationality', 'Nationalité'], ['cin', 'CIN'], ['family', 'Situation familiale', 'list'], ['children', 'Enfants à charge', 'number'], ['phone', 'Téléphone'], ['email', 'E-mail', 'email'], ['address', 'Adresse']]],
     ['Contact en cas d\'urgence', [['emergencyName', 'Nom'], ['emergencyPhone', 'Téléphone']]],
     ['Social', [['cnss', 'N° CNSS']]]
@@ -569,7 +569,7 @@
     return h('div', null,
       h('div', { class: 'top' }, h('div', null, h('p', { class: 'sub', style: 'margin-bottom:10px' }, h('a', { href: '#/staff' }, '← Salariés')),
         h('div', { class: 'profile' }, h('span', { class: 'avatar lg' }, initials(e.name)),
-          h('div', null, h('h1', null, e.name, staffStatus(x)), h('div', { class: 'muted' }, (e.company ? e.company + ' · ' : '') + 'Matricule ' + e.matricule + (e.job ? ' · ' + e.job : '') + ' · entrée le ' + Dates.fr(e.hire) + (e.exit ? ' · sortie le ' + Dates.fr(e.exit) : '')),
+          h('div', null, h('h1', null, e.name, staffStatus(x)), h('div', { class: 'muted' }, (e.company ? e.company + ' · ' : '') + 'Matricule ' + e.matricule + (e.job ? ' · ' + e.job : '') + ' · entrée le ' + Dates.fr(e.hire) + (e.companyEntry && e.companyEntry !== e.hire ? ' (dans la société depuis le ' + Dates.fr(e.companyEntry) + ')' : '') + (e.exit ? ' · sortie le ' + Dates.fr(e.exit) : '')),
             h('div', { style: 'margin-top:6px' }, years != null ? h('span', { class: 'pill-chip' }, years + (years > 1 ? ' ans' : ' an') + ' d\'ancienneté') : null, e.profileLocked ? h('span', { class: 'chip lock' }, 'fiche corrigée dans le portail') : null)))),
         h('div', { class: 'actions', style: 'margin-top:0' }, h('button', { onclick: () => go('employee/' + encodeURIComponent(id)) }, 'Voir les congés'),
           h('button', { class: 'primary', onclick: () => { app.editStaff = !app.editStaff; render(); } }, 'Modifier la fiche'))),
@@ -714,7 +714,11 @@
           h('button', { onclick: guard(fetchFromGoogle) }, 'Lire depuis Google Sheets')),
         h('div', { style: 'margin-top:12px' }, status)),
       h('div', { class: 'card' }, h('h2', null, '2. Analyser les changements'),
-        h('div', { class: 'actions' }, h('button', { class: 'primary', onclick: guard(async () => { if (!src.list && !src.staff) await fetchFromGoogle(); // rien de chargé : lecture directe depuis les feuilles
+        h('div', { class: 'actions' }, h('button', { class: 'primary', onclick: guard(async () => { const missing = (!src.list && !src.staff) || !src.reliq || !Object.keys(src.calendars).length;
+            if (missing) { // complète depuis les feuilles Google ce qui n'a pas été chargé
+              try { await fetchFromGoogle(); }
+              catch (e) { if (!src.list && !src.staff) throw e; toast('Feuilles Google non lues (' + e.message + ') : analyse avec les fichiers chargés', true); }
+            }
             app.importPlan = Importer.plan({ list: app.importSources.list, staff: app.importSources.staff, reliq: app.importSources.reliq, calendars: Object.values(app.importSources.calendars) }, app.store.state(), app.today); render(); }) }, 'Analyser')),
         rep),
       app.importPlan && app.importPlan.changes ? h('div', { class: 'card' }, h('h2', null, '3. Appliquer'),
