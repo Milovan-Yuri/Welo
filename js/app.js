@@ -520,6 +520,7 @@
     return h('div', null, h('h1', null, 'Import initial des feuilles'),
       h('p', { class: 'sub' }, 'Les feuilles servent uniquement à démarrer : une fois importées, le suivi se fait dans le portail. Le portail affiche d\'abord ce qui changerait, vous validez, et vos corrections manuelles ne sont jamais écrasées.'),
       populated ? h('div', { class: 'alert' }, 'Le portail contient déjà des données et fait désormais foi. Un nouvel import ne devrait servir qu\'à rattraper un oubli : relisez bien l\'analyse avant d\'appliquer.') : null,
+      sourcesCard(),
       h('div', { class: 'card' }, h('h2', null, '1. Charger les données'),
         h('p', { class: 'muted' }, 'Depuis des fichiers CSV (Google Sheets → Fichier → Télécharger → CSV, un onglet par fichier ; le type de fichier est reconnu automatiquement) :'),
         input,
@@ -534,7 +535,7 @@
             if (notes.length) toast(notes.join(' · '), true);
             app.importPlan = null; render();
           }) }, 'Lire les fichiers'),
-          h('button', { onclick: guard(fetchFromGoogle), disabled: !app.auth }, app.auth ? 'Lire depuis Google Sheets' : 'Google Sheets (connexion dans « Paramètres »)')),
+          h('button', { onclick: guard(fetchFromGoogle) }, 'Lire depuis Google Sheets')),
         h('div', { style: 'margin-top:12px' }, status)),
       h('div', { class: 'card' }, h('h2', null, '2. Analyser les changements'),
         h('div', { class: 'actions' }, h('button', { class: 'primary', onclick: guard(async () => { app.importPlan = Importer.plan({ list: src.list, reliq: src.reliq, calendars: Object.values(src.calendars) }, app.store.state(), app.today); render(); }) }, 'Analyser')),
@@ -547,14 +548,60 @@
         }) }, 'Appliquer l\'import'))) : null);
   }
 
-  async function fetchFromGoogle() {
-    if (!app.auth) throw new Error('Connectez-vous à Google dans « Paramètres »');
+  const sheetUrl = (id, gid) => id ? 'https://docs.google.com/spreadsheets/d/' + id + '/edit?gid=' + gid : '';
+  function parseSheetUrl(v) {
+    v = (v || '').trim();
+    if (!v) return null;
+    const m = v.match(/\/spreadsheets\/d\/([\w-]+)/);
+    if (!m) throw new Error('Lien Google Sheets non reconnu : ' + v.slice(0, 50));
+    const g = v.match(/[#?&]gid=(\d+)/);
+    return { id: m[1], gid: g ? g[1] : '0' };
+  }
+  function sourcesCard() {
     const s = app.store.state().settings.sources;
-    const get = (id, gid) => Sheets.fetchRowsViaApi(app.auth.getToken, id, gid);
+    const inp = (val, ph) => h('input', { value: val, placeholder: ph || 'https://docs.google.com/spreadsheets/d/…/edit?gid=…' });
+    const list = inp(sheetUrl(s.listSheetId, s.listGid)), reliq = inp(sheetUrl(s.reliqSheetId, s.reliqGid));
+    const years = Object.keys(s.calendarGids).sort();
+    const cals = years.map(y => [y, inp(sheetUrl(s.calendarSheetId, s.calendarGids[y]))]);
+    const newY = h('input', { type: 'number', placeholder: 'Année (ex. 2027)', style: 'max-width:160px' }), newU = inp('');
+    return h('div', { class: 'card' }, h('h2', null, 'Où sont vos feuilles ?'),
+      h('p', { class: 'muted' }, 'Collez le lien de chaque onglet (copié depuis la barre d\'adresse de Google Sheets, avec « gid= » à la fin). Le compte Google connecté doit avoir accès aux classeurs. Les calendriers doivent tous être dans le même classeur.'),
+      field('Liste du personnel (Matricule / Employé / Date d\'entrée)', list),
+      field('Calcul brut (reliquats)', reliq),
+      cals.map(([y, i]) => field('Calendrier ' + y, i)),
+      h('div', { class: 'row' }, field('Ajouter une année', newY), field('Lien de l\'onglet', newU)),
+      h('div', { class: 'actions' },
+        h('button', { onclick: guard(async () => {
+          const L = parseSheetUrl(list.value), R = parseSheetUrl(reliq.value);
+          if (!L) throw new Error('Le lien de la liste du personnel est requis');
+          const cg = {}; let calId = null;
+          const add = (y, u) => { const p = parseSheetUrl(u.value); if (!p) return; if (calId && calId !== p.id) throw new Error('Les calendriers doivent être dans le même classeur'); calId = p.id; cg[y] = p.gid; };
+          cals.forEach(([y, i]) => add(y, i));
+          if (newU.value.trim()) { if (!/^\d{4}$/.test(newY.value)) throw new Error('Indiquez l\'année du calendrier ajouté'); add(newY.value, newU); }
+          if (!calId) throw new Error('Au moins un calendrier est requis');
+          app.store.append('settings.set', 'settings', { sources: { listSheetId: L.id, listGid: L.gid, reliqSheetId: R ? R.id : '', reliqGid: R ? R.gid : '0', calendarSheetId: calId, calendarGids: cg } }, 'Sources d\'import modifiées');
+          toast('Sources enregistrées');
+        }) }, 'Enregistrer les sources'),
+        app.auth ? h('span', { class: 'chip import' }, 'Google connecté')
+          : h('button', { onclick: guard(connectGoogle) }, 'Se connecter à Google')));
+  }
+  async function connectGoogle() {
+    const cid = lsGet('rh.clientId');
+    if (!cid) throw new Error('Saisissez d\'abord l\'ID client Google dans Paramètres');
+    app.auth = Sync.createGoogleAuth(cid, SCOPES);
+    await app.auth.getToken(true);
+    toast('Google connecté'); render();
+  }
+
+  async function fetchFromGoogle() {
+    if (!app.auth) await connectGoogle();
+    const s = app.store.state().settings.sources;
+    const hint = e => /\b(403|404)\b/.test(e.message) ? e.message + ' — classeur non partagé avec ce compte, ou API Google Sheets non activée dans votre projet Google Cloud' : e.message;
+    const get = async (id, gid) => { try { return await Sheets.fetchRowsViaApi(app.auth.getToken, id, gid); } catch (e) { throw new Error(hint(e)); } };
     const list = Sheets.detect(await get(s.listSheetId, s.listGid));
     if (list.role !== 'list') throw new Error('L\'onglet « Liste Personnel » n\'a pas le format attendu');
     app.importSources.list = list.data;
-    try { const r = Sheets.detect(await get(s.reliqSheetId, s.reliqGid)); if (r.role === 'reliq') app.importSources.reliq = r.data; } catch (e) { toast('Reliquats : ' + e.message, true); }
+    if (s.reliqSheetId) try { const r = Sheets.detect(await get(s.reliqSheetId, s.reliqGid)); if (r.role === 'reliq') app.importSources.reliq = r.data; } catch (e) { toast('Reliquats : ' + e.message, true); }
     for (const y of Object.keys(s.calendarGids)) {
       try { const c = Sheets.detect(await get(s.calendarSheetId, s.calendarGids[y])); if (c.role === 'calendar') app.importSources.calendars[c.year] = c.data; }
       catch (e) { toast('Calendrier ' + y + ' : ' + e.message, true); }
