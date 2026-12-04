@@ -68,6 +68,7 @@
     id: '<rect x="3" y="5" width="18" height="14" rx="3"/><circle cx="9" cy="11" r="2"/><path d="M6 16c.4-1.6 1.6-2.4 3-2.4s2.6.8 3 2.4M14.5 10h4M14.5 13.5h3"/>',
     users: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c0-3.6 2.9-6 6.5-6s6.5 2.4 6.5 6"/><circle cx="17.5" cy="9" r="2.5"/><path d="M17 14.2c2.6.2 4.5 2 4.5 4.8"/>',
     calendar: '<rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4M16 3v4"/>',
+    wallet: '<rect x="3" y="6" width="18" height="13" rx="3"/><path d="M3 10h18M16 14.5h2"/>',
     import: '<path d="M12 16V4M7 9l5-5 5 5"/><path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/>',
     rules: '<path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/>',
     journal: '<path d="M8 6h12M8 12h12M8 18h12"/><circle cx="4" cy="6" r="1"/><circle cx="4" cy="12" r="1"/><circle cx="4" cy="18" r="1"/>',
@@ -76,7 +77,7 @@
   const icon = n => '<svg viewBox="0 0 24 24" aria-hidden="true">' + ICONS[n] + '</svg>';
 
   // ---------- routage ----------
-  const NAV = [['home', 'Accueil', 'home'], ['staff', 'Salariés', 'id'], ['employees', 'Résumé congés', 'users'], ['calendar', 'Calendrier', 'calendar'], ['import', 'Import initial', 'import'], ['rules', 'Règles & fériés', 'rules'], ['journal', 'Journal', 'journal'], ['settings', 'Paramètres', 'settings']];
+  const NAV = [['home', 'Accueil', 'home'], ['staff', 'Salariés', 'id'], ['employees', 'Résumé congés', 'users'], ['calendar', 'Calendrier', 'calendar'], ['payroll', 'Navette de paie', 'wallet'], ['import', 'Import initial', 'import'], ['rules', 'Règles & fériés', 'rules'], ['journal', 'Journal', 'journal'], ['settings', 'Paramètres', 'settings']];
   function route() {
     const m = (location.hash || '#/home').replace(/^#\//, '').split('/');
     const name = m[0] === 'sync' ? 'settings' : (m[0] || 'home');
@@ -110,7 +111,7 @@
     ss.title = app.vault ? 'Drive connecté' + (app.store.meta.lastSync ? ' · ' + app.store.meta.lastSync.slice(0, 16).replace('T', ' ') : '') : 'Données locales uniquement';
 
     const main = document.getElementById('main');
-    const views = { home: viewHome, staff: viewStaff, employees: viewEmployees, employee: viewEmployee, calendar: viewCalendar, import: viewImport, rules: viewRules, journal: viewJournal, settings: viewSettings };
+    const views = { home: viewHome, staff: viewStaff, employees: viewEmployees, employee: viewEmployee, calendar: viewCalendar, payroll: viewPayroll, import: viewImport, rules: viewRules, journal: viewJournal, settings: viewSettings };
     let node;
     try { node = (views[r.name] || viewHome)(r.param); }
     catch (e) { console.error(e); node = h('div', { class: 'card' }, h('div', { class: 'alert bad' }, 'Erreur d\'affichage : ' + e.message)); }
@@ -459,14 +460,15 @@
     ['Emploi', [['company', 'Société', 'list'], ['companyEntry', 'Entrée dans la société actuelle (transfert)', 'date'], ['job', 'Poste / qualification', 'combo'], ['dept', 'Service'], ['category', 'Statut', 'list'], ['contract', 'Contrat', 'list'], ['contractEnd', 'Fin de contrat', 'date']]],
     ['Identité', [['birth', 'Date de naissance', 'date'], ['nationality', 'Nationalité'], ['cin', 'CIN'], ['family', 'Situation familiale', 'list'], ['children', 'Enfants à charge', 'number'], ['phone', 'Téléphone'], ['email', 'E-mail', 'email'], ['address', 'Adresse']]],
     ['Contact en cas d\'urgence', [['emergencyName', 'Nom'], ['emergencyPhone', 'Téléphone']]],
-    ['Social', [['cnss', 'N° CNSS']]]
+    ['Social', [['cnss', 'N° CNSS']]],
+    ['Paie (navette)', [['salaryNet', 'Salaire net de base', 'money'], ['bonusAttendance', 'Prime assiduité', 'money'], ['bonusPerf', 'Prime rendement', 'money']]]
   ];
   const CORE_FIELDS = ['company', 'cin', 'cnss', 'birth', 'family', 'contract', 'job', 'emergencyName', 'emergencyPhone'];
   const missingOf = e => CORE_FIELDS.filter(k => e[k] == null || e[k] === '');
   const showVal = (e, k, type) => {
     const v = e[k];
     if (v == null || v === '') return h('b', { class: 'miss' }, 'non renseigné');
-    return h('b', null, type === 'date' ? Dates.fr(v) : String(v));
+    return h('b', null, type === 'date' ? Dates.fr(v) : type === 'money' ? String(v).replace('.', ',') + ' DH' : String(v));
   };
 
   function staffStatus(x) {
@@ -529,7 +531,7 @@
       const v = emp ? emp[k] : null;
       if (type === 'combo') { const dl = h('datalist', { id: 'dl-' + k }, OPTIONS[k].map(o => h('option', { value: o }))); return h('span', { style: 'display:block' }, h('input', { type: 'text', list: 'dl-' + k, value: v == null ? '' : v, placeholder: 'Choisir ou saisir' }), dl); }
       if (type === 'list') { const opts = OPTIONS[k]; return h('select', null, h('option', { value: '' }, '—'), (v && !opts.includes(v) ? [v] : []).concat(opts).map(o => h('option', { value: o, selected: o === v }, o))); }
-      return h('input', { type: type || 'text', value: v == null ? '' : v, step: type === 'number' ? '1' : null, min: type === 'number' ? '0' : null });
+      return h('input', { type: type === 'money' ? 'number' : type || 'text', value: v == null ? '' : v, step: type === 'number' ? '1' : type === 'money' ? 'any' : null, min: type === 'number' || type === 'money' ? '0' : null });
     };
     const base = {
       matricule: h('input', { type: 'number', value: emp ? emp.matricule : '', disabled: !!emp }),
@@ -554,7 +556,7 @@
           if (!base.name.value.trim()) throw new Error('Nom requis');
           if (!base.hire.value) throw new Error('Date d\'entrée requise');
           const data = { matricule: emp ? emp.matricule : mat, name: base.name.value.trim(), hire: base.hire.value, exit: base.exit.value || null, notes: base.notes.value.trim(), source: emp ? emp.source : 'manual' };
-          for (const k in inp) { const el = inp[k].tagName === 'SPAN' ? inp[k].querySelector('input') : inp[k]; const v = el.value.trim(); data[k] = k === 'children' ? (v === '' ? null : parseInt(v, 10)) : v; }
+          for (const k in inp) { const el = inp[k].tagName === 'SPAN' ? inp[k].querySelector('input') : inp[k]; const v = el.value.trim(); data[k] = k === 'children' ? (v === '' ? null : parseInt(v, 10)) : ['salaryNet', 'bonusAttendance', 'bonusPerf'].includes(k) ? (v === '' ? null : parseFloat(v)) : v; }
           if (emp) { data.locked = true; data.profileLocked = true; }
           app.store.append('employee.set', id, data, base.reason.value.trim());
           app.newEmp = false; app.editStaff = false;
@@ -592,6 +594,52 @@
       e.notes ? h('div', { class: 'card' }, h('h2', null, 'Notes'), h('p', { style: 'white-space:pre-wrap;margin:0' }, e.notes)) : null,
       h('div', { class: 'card' }, h('h2', null, 'Bulletins de paie & salaire'),
         h('p', { class: 'muted', style: 'margin:0' }, 'À venir : import des fiches de paie pour récupérer salaire, CNSS et autres informations, et suivre la masse salariale.')));
+  }
+
+  // ---------- navette de paie ----------
+  function viewPayroll() {
+    const st = app.store.state();
+    const now = app.today;
+    if (app.payYear == null) { app.payYear = now.getUTCFullYear(); app.payMonth = now.getUTCMonth(); }
+    const companies = Array.from(new Set(OPTIONS.company.concat(Array.from(st.employees.values()).map(e => e.company).filter(Boolean))));
+    const hasNone = Array.from(st.employees.values()).some(e => !e.company);
+    const co = app.payCompany == null ? companies[0] : app.payCompany;
+    const coOpt = co === '__all' ? null : co === '__none' ? '' : co;
+    const base = app.payBase || st.settings.payrollDays || 26;
+    const nav = Payroll.build(st, { company: coOpt, year: app.payYear, month: app.payMonth, baseDays: base, includeFormer: !!app.payFormer }, now);
+    const key = r => r.id + '|' + app.payYear + '-' + String(app.payMonth + 1).padStart(2, '0');
+    const manual = (r, f, type) => {
+      const i = h('input', { type: type || 'number', step: type ? null : 'any', value: r[f] === '' || r[f] == null ? '' : r[f], style: 'min-width:84px;padding:6px 8px' });
+      i.addEventListener('change', () => { const v = type ? i.value.trim() : (i.value === '' ? null : parseFloat(i.value)); app.store.append('payroll.set', key(r), { [f]: v }, ''); });
+      return i;
+    };
+    const man = r => (st.payroll.get(key(r)) || {}).obs || '';
+    const heads = nav.columns.filter(c => c[0] !== 'blank');
+    const colsOut = nav.columns.map(c => c[0]);
+    const file = 'navette-' + (co === '__all' ? 'toutes' : co === '__none' ? 'sans-societe' : co.toLowerCase().replace(/[^a-z0-9]+/g, '-')) + '-' + app.payYear + '-' + String(app.payMonth + 1).padStart(2, '0');
+    const monthInput = h('input', { type: 'month', value: app.payYear + '-' + String(app.payMonth + 1).padStart(2, '0') });
+    monthInput.addEventListener('change', () => { if (!monthInput.value) return; app.payYear = +monthInput.value.slice(0, 4); app.payMonth = +monthInput.value.slice(5, 7) - 1; render(); });
+    const sel = h('select', null, companies.map(c => h('option', { value: c, selected: c === co }, c)), companies.length > 1 ? h('option', { value: '__all', selected: co === '__all' }, 'Toutes sociétés') : null, hasNone ? h('option', { value: '__none', selected: co === '__none' }, 'Sans société') : null);
+    sel.addEventListener('change', () => { app.payCompany = sel.value; render(); });
+    const baseIn = h('input', { type: 'number', min: '1', max: '31', value: base, style: 'max-width:100px' });
+    baseIn.addEventListener('change', () => { app.payBase = Math.max(1, Math.min(31, parseInt(baseIn.value, 10) || 26)); render(); });
+    const body = nav.rows.map(r => h('tr', null,
+      nav.columns.filter(c => c[0] !== 'blank').map(([k]) => {
+        if (Payroll.MANUAL.includes(k)) return h('td', null, manual(r, k));
+        if (k === 'obs') return h('td', { style: 'min-width:220px' }, h('div', { class: 'muted' }, r.obs.replace(man(r), '').replace(/ · $/, '')), manual({ obs: man(r), id: r.id }, 'obs', 'text'));
+        const v = Payroll.cellText(k, r[k]);
+        return h('td', { class: ['seniority', 'matricule', 'worked', 'cp', 'absence', 'cumul', 'salaryNet', 'bonusAttendance', 'bonusPerf'].includes(k) ? 'n' : '' }, k === 'worked' || k === 'cp' || k === 'absence' ? h('b', null, v) : v);
+      })));
+    return h('div', null,
+      h('div', { class: 'top' }, h('div', null, h('h1', null, 'Navette de paie'), h('p', { class: 'sub' }, 'Générée d\'après vos congés et absences, sur le modèle « Navette de Paie » (un onglet par mois et par société)')),
+        h('div', { class: 'actions', style: 'margin-top:0' },
+          h('button', { onclick: guard(async () => { try { await navigator.clipboard.writeText(Payroll.toTsv(nav)); toast('Copié : collez dans la cellule A1 de l\'onglet Google Sheets'); } catch (e) { throw new Error('Copie impossible dans ce navigateur : utilisez le téléchargement CSV'); } }) }, 'Copier pour Google Sheets'),
+          h('button', { class: 'primary', onclick: () => { const a = h('a', { href: URL.createObjectURL(new Blob([Payroll.toCsv(nav)], { type: 'text/csv;charset=utf-8' })), download: file + '.csv' }); document.body.appendChild(a); a.click(); a.remove(); toast('Fichier téléchargé : ' + file + '.csv'); } }, 'Télécharger (CSV Excel)'))),
+      h('div', { class: 'card' }, h('div', { class: 'row' }, field('Société', sel), field('Mois', monthInput), field('Jours payés par mois (base)', baseIn),
+          h('div', null, bySwitch('Inclure les salariés non actifs', !!app.payFormer, v => { app.payFormer = v; render(); }))),
+        h('p', { class: 'muted', style: 'margin:8px 0 0' }, nav.rows.length + ' salarié(s) · ' + nav.label + ' · ' + Payroll.MONTHS[app.payMonth] + ' ' + app.payYear)),
+      h('div', { class: 'card' }, nav.rows.length ? table(heads.map(c => ({ t: c[1], n: ['seniority', 'matricule', 'salaryNet', 'bonusAttendance', 'bonusPerf', 'worked', 'cp', 'absence', 'cumul'].includes(c[0]) })), body) : h('div', { class: 'muted' }, 'Aucun salarié pour cette sélection.'),
+        h('p', { class: 'muted', style: 'margin:12px 0 0' }, 'Jours travaillés = base − congés payés − absences − maladie − récupération − autres congés (une arrivée ou un départ en cours de mois est proratisé du lundi au samedi). Absence = absences injustifiées et congés sans solde (une absence en heures est convertie à ' + (st.settings.hoursPerDay || 8) + ' h par jour). Congés cumulés = solde de congés en fin de mois. Les colonnes de saisie (extra, dimanche, samedi, avance, autre retenue, remarque) sont conservées dans le journal. Salaire et primes se renseignent dans la fiche salarié (section Paie).')));
   }
 
   // ---------- calendrier (mois / année) ----------

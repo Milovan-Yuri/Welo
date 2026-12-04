@@ -241,6 +241,50 @@ const ok = m => { n++; console.log('ok  -', m); };
   assert.ok((await page.textContent('#main tbody')).includes('Test FICHE'));
   ok('salariés : fiche complète (CIN, CNSS, famille, enfants), type de contrat décoché → ancien salarié');
 
+  // --- Calendrier : filtre actifs / non actifs
+  await page.click('#nav a[href="#/calendar"]');
+  await page.waitForSelector('.cal td.name');
+  await page.click('.seg button:has-text("Mois")');
+  await page.click('button:has-text("Aujourd\'hui")');
+  await page.waitForSelector('.cal.month td.name');
+  assert.ok(!(await page.textContent('.cal')).includes('Test FICHE'), 'un non actif ne doit pas apparaître par défaut');
+  await page.click('.seg button:has-text("Non actifs")');
+  await page.waitForSelector('.cal td.name:has-text("Test FICHE")');
+  await page.click('.seg button:has-text("Tous")');
+  assert.ok((await page.textContent('.cal')).includes('Test FICHE') && (await page.textContent('.cal')).includes('Abdelhamid'));
+  await page.click('.seg button:has-text("Actifs")');
+  ok('calendrier : filtre Actifs / Non actifs / Tous');
+
+  // --- Navette de paie : génération d'après les congés
+  await page.click('#nav a[href="#/payroll"]');
+  await page.waitForSelector('h1:has-text("Navette de paie")');
+  await page.selectOption('select >> nth=0', '__none');
+  await page.fill('input[type=month]', '2025-03');
+  await page.waitForSelector('#main tbody tr:has-text("BOUNNA")');
+  const heads2 = await page.$$eval('#main thead th', e => e.map(x => x.textContent.trim()));
+  assert.ok(['Date Embauche', 'Matricule', 'Jours travaillés', 'Congés payés', 'Absence', 'Congés cumulés', 'Obs'].every(c => heads2.includes(c)), heads2.join('|'));
+  const iCp = heads2.indexOf('Congés payés');
+  const cpCell = await page.$eval('#main tbody tr:has-text("BOUNNA") >> nth=0', (tr, i) => tr.children[i].textContent.trim(), iCp);
+  assert.strictEqual(cpCell, '5', 'congés payés de mars 2025 de Hamid');
+  const iAdv = heads2.indexOf('Avance à retrancher');
+  await page.locator('#main tbody tr:has-text("BOUNNA") td').nth(iAdv).locator('input').fill('300');
+  await page.locator('#main tbody tr:has-text("BOUNNA") td').nth(iAdv).locator('input').press('Tab');
+  await page.waitForFunction(i => document.querySelector('#main tbody tr td:nth-child(' + (i + 1) + ') input').value === '300', iAdv);
+  const [dl2] = await Promise.all([page.waitForEvent('download'), page.click('button:has-text("Télécharger (CSV Excel)")')]);
+  assert.strictEqual(dl2.suggestedFilename(), 'navette-sans-societe-2025-03.csv');
+  ok('navette de paie : lignes par salarié, congés payés du mois, saisie conservée, export CSV');
+
+  // --- Suppression d'une fiche (doublon)
+  await page.click('#nav a[href="#/staff"]');
+  await page.click('.seg button:has-text("Anciens")');
+  await page.click('#main tbody tr:has-text("Test FICHE")');
+  await page.waitForSelector('h1:has-text("Test FICHE")');
+  await page.click('button:has-text("Supprimer")');
+  await page.waitForSelector('h1:has-text("Salariés")');
+  await page.click('.seg button:has-text("Tous")');
+  assert.ok(!(await page.textContent('#main tbody')).includes('Test FICHE'));
+  ok('fiche supprimée (doublon) : disparaît de la liste');
+
   // --- Résumé congés : historique d'avant 2023 (feuille de calcul brut)
   await page.click('#nav a[href="#/employees"]');
   await page.waitForSelector('h1:has-text("Résumé congés")');

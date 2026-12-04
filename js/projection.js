@@ -19,6 +19,8 @@
   const DEFAULT_SETTINGS = {
     startYear: 2023,
     highBalance: 30,
+    payrollDays: 26,               // base de jours payés par mois (jours ouvrables lundi-samedi)
+    hoursPerDay: 8,
     contractActive: {},            // valeur de la colonne « Contrat » (normalisée) → true/false (sinon heuristique)
     holidayRules: { fr: true, maCivil: false },
     sources: {
@@ -54,6 +56,7 @@
       case 'rule.set': return 'Règles modifiées à partir du ' + Dates.fr(d.effectiveFrom) + (d.label ? ' — ' + d.label : '');
       case 'holiday.set': return 'Jour férié ' + Dates.fr(e.entityId) + (d.label ? ' : ' + d.label : '');
       case 'holiday.del': return 'Jour férié supprimé ' + Dates.fr(e.entityId);
+      case 'payroll.set': return 'Navette de paie : saisie — ' + empName(String(e.entityId).split('|')[0]);
       case 'settings.set': return 'Paramètres modifiés';
       case 'import.run': return 'Import : ' + (d.summary || '');
       default: return e.type;
@@ -63,7 +66,7 @@
   function emptyState() {
     return {
       employees: new Map(), absences: new Map(), adjustments: new Map(), openings: new Map(),
-      deleted: new Set(), holidays: new Map(), holidayKinds: new Map(), holidayOff: new Set(), settings: JSON.parse(JSON.stringify(DEFAULT_SETTINGS)),
+      deleted: new Set(), payroll: new Map(), holidays: new Map(), holidayKinds: new Map(), holidayOff: new Set(), settings: JSON.parse(JSON.stringify(DEFAULT_SETTINGS)),
       rules: [{ effectiveFrom: '1900-01-01', values: Rules.DEFAULT_RULES, label: 'Règles par défaut', base: true }],
       log: []
     };
@@ -107,6 +110,7 @@
           break;
         }
         case 'opening.set': st.openings.set(e.entityId, Object.assign({}, d)); break;
+        case 'payroll.set': st.payroll.set(e.entityId, Object.assign({}, st.payroll.get(e.entityId), d)); break;
         case 'rule.set': {
           const v = { effectiveFrom: d.effectiveFrom, values: Object.assign({}, Rules.DEFAULT_RULES, d.values), label: d.label || '', reason: d.reason || '', ts: e.ts };
           const i = st.rules.findIndex(r => r.effectiveFrom === v.effectiveFrom);
@@ -169,7 +173,7 @@
   function daysOf(a, pred) {
     const h = halfSet(a);
     let n = 0;
-    for (const d of a.dates || []) if (!pred || pred(d)) n += h.has(d) ? 0.5 : 1;
+    for (const d of a.dates || []) if (!pred || pred(d)) n += a.hours ? (a.days || 0) : h.has(d) ? 0.5 : 1;
     return n;
   }
 
