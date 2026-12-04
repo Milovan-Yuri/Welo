@@ -275,7 +275,7 @@
       name: h('input', { value: emp ? emp.name : '' }),
       hire: h('input', { type: 'date', value: emp ? emp.hire : '' }),
       exit: h('input', { type: 'date', value: emp && emp.exit ? emp.exit : '' }),
-      reason: h('input', { placeholder: emp ? 'Motif de la modification (obligatoire)' : 'Motif (facultatif)' })
+      reason: h('input', { placeholder: emp ? 'Motif de la modification (facultatif)' : 'Motif (facultatif)' })
     };
     return h('div', { class: 'card' }, h('h2', null, emp ? 'Modifier la fiche' : 'Nouveau salarié'),
       h('div', { class: 'row' }, field('Matricule', f.mat), field('Nom', f.name), field('Date d\'entrée', f.hire), field('Date de sortie (si départ)', f.exit)),
@@ -295,7 +295,6 @@
           }
           if (!f.name.value.trim()) throw new Error('Nom requis');
           if (!f.hire.value) throw new Error('Date d\'entrée requise');
-          if (emp && !f.reason.value.trim()) throw new Error('Indiquez un motif pour que la modification soit tracée dans le journal');
           app.store.append('employee.set', id, { matricule: emp ? emp.matricule : mat, name: f.name.value.trim(), hire: f.hire.value, exit: f.exit.value || null, locked: emp ? true : false, source: emp ? emp.source : 'manual' }, f.reason.value.trim());
           app.newEmp = false; app.editEmp = false;
           toast(emp ? 'Fiche modifiée' : 'Salarié créé');
@@ -324,7 +323,8 @@
       he: h('input', { type: 'checkbox', checked: abs && abs.half && abs.half.includes(abs.end) && abs.start !== abs.end }),
       status: h('select', null, h('option', { value: 'valide', selected: !abs || abs.status === 'valide' }, 'Validé (décompté)'), h('option', { value: 'demande', selected: abs && abs.status === 'demande' }, 'Demandé (non décompté)')),
       note: h('input', { value: abs ? abs.note || '' : '', placeholder: 'Commentaire' }),
-      reason: h('input', { placeholder: abs ? 'Motif de la modification (obligatoire)' : 'Motif (facultatif)' })
+      hours: h('input', { type: 'number', step: '0.5', min: '0', value: abs && abs.hours ? abs.hours : '', placeholder: 'ex. 2 (un seul jour)' }),
+      reason: h('input', { placeholder: abs ? 'Motif de la modification (facultatif)' : 'Motif (facultatif)' })
     };
     const preview = h('div', { class: 'muted' }, '');
     const upd = () => {
@@ -338,7 +338,7 @@
     return h('div', { class: 'card' }, h('h2', null, abs ? 'Modifier l\'absence' : 'Ajouter une absence'),
       h('div', { class: 'row' }, field('Type', f.type), field('Du', f.start), field('Au (inclus)', f.end), field('Statut', f.status)),
       h('div', { class: 'row check' }, h('label', null, f.hs, 'Demi-journée le premier jour'), h('label', null, f.he, 'Demi-journée le dernier jour')),
-      h('div', { class: 'row' }, field('Commentaire', f.note), field('Motif', f.reason)),
+      h('div', { class: 'row' }, field('Absence en heures (facultatif, un seul jour)', f.hours), field('Commentaire', f.note), field('Motif', f.reason)),
       preview,
       h('div', { class: 'actions' },
         h('button', { class: 'primary', onclick: guard(async () => {
@@ -346,8 +346,12 @@
           if (!f.start.value || !f.end.value) throw new Error('Dates requises');
           if (f.end.value < f.start.value) throw new Error('La date de fin précède la date de début');
           if (emp.hire && f.start.value < emp.hire) throw new Error('Le début précède la date d\'entrée (' + Dates.fr(emp.hire) + ')');
-          if (abs && !f.reason.value.trim()) throw new Error('Indiquez un motif pour que la modification soit tracée dans le journal');
           const r = absenceDates(f.start.value, f.end.value, f.hs.checked, f.he.checked);
+          const hrs = parseFloat(f.hours.value);
+          if (hrs > 0) {
+            if (f.start.value !== f.end.value) throw new Error('Une absence en heures porte sur un seul jour : mettez la même date de début et de fin');
+            r.half = []; r.days = Dates.round2(hrs / (st.settings.hoursPerDay || 8));
+          }
           if (!r.dates.length) throw new Error('Aucun jour ouvré sur cette période');
           const taken = new Set();
           for (const a of st.absences.values()) if (a.empId === emp.id && Projection.isValid(a) && (!abs || a.id !== abs.id)) a.dates.forEach(d => taken.add(d));
@@ -356,7 +360,7 @@
           const id = abs ? abs.id : app.store.newId('abs');
           app.store.append('absence.set', id, {
             empId: emp.id, type: f.type.value, start: r.dates[0], end: r.dates[r.dates.length - 1], dates: r.dates, half: r.half, days: r.days,
-            status: f.status.value, source: abs ? abs.source : 'manual', locked: abs ? true : false, note: f.note.value.trim()
+            status: f.status.value, source: abs ? abs.source : 'manual', locked: abs ? true : false, note: f.note.value.trim(), hours: hrs > 0 ? hrs : null
           }, f.reason.value.trim());
           const after = Projection.yearRows(app.store.state(), emp.id, app.today).current;
           if (after && after.soldeAjd < 0) toast('Attention : le solde de ' + emp.name + ' devient négatif (' + fmt(after.soldeAjd) + ' j)', true);
@@ -379,19 +383,23 @@
     const hire = emp.hire ? Dates.parse(emp.hire) : null;
     const seniority = hire && hire <= app.today ? Dates.fullYears(hire, app.today) : null;
 
-    const yearsTable = table(['Année', { t: 'Report', n: true }, { t: 'Droit', n: true }, { t: 'Ajust.', n: true }, { t: 'Pris', n: true }, { t: 'Planifié', n: true }, { t: 'Solde fin d\'année', n: true }, { t: 'Maladie/autres', n: true }],
-      yr.rows.map(r => r.started
+    const hist = emp.history || {};
+    const histRows = Object.keys(hist).map(Number).filter(y => y < st.settings.startYear).sort().map(y => h('tr', { class: 'muted' },
+      h('td', null, y), h('td', { class: 'n' }, ''), h('td', { class: 'n' }, ''), h('td', { class: 'n' }, ''), h('td', { class: 'n' }, hist[y].pris != null ? fmt(hist[y].pris) : '—'), h('td', { class: 'n' }, ''),
+      h('td', { class: 'n' }, hist[y].reliq != null ? fmt(hist[y].reliq) : '—'), h('td', { class: 'n' }, 'feuille calcul brut')));
+    const yearsTable = table(['Année', { t: 'Report', n: true }, { t: 'Droit', n: true }, { t: 'Ajust.', n: true }, { t: 'Pris', n: true }, { t: 'Planifié', n: true }, { t: 'Solde fin d\'année', n: true }, { t: 'Autres absences', n: true }],
+      histRows.concat(yr.rows.map(r => r.started
         ? h('tr', null, h('td', null, r.year), h('td', { class: 'n' }, fmt(r.report)), h('td', { class: 'n' }, fmt(r.droit), r.annualRate ? h('span', { class: 'muted' }, ' (' + fmt(r.annualRate) + ' j/an)') : null), h('td', { class: 'n' }, r.adj ? signed(r.adj) : ''), h('td', { class: 'n' }, fmt(r.pris)), h('td', { class: 'n muted' }, r.planifie ? fmt(r.planifie) : ''), h('td', { class: 'n' }, h('b', null, fmt(r.solde))),
           h('td', { class: 'n muted' }, Object.keys(r.byType).filter(k => !TYPES[k].deducts).map(k => TYPES[k].label + ' ' + fmt(r.byType[k])).join(', ')))
-        : h('tr', { class: 'muted' }, h('td', null, r.year), h('td', { colspan: 7 }, 'Pas encore entré'))));
+        : h('tr', { class: 'muted' }, h('td', null, r.year), h('td', { colspan: 7 }, 'Pas encore entré')))));
 
     const ledgerByYear = {};
     led.forEach(l => { const y = l.date.slice(0, 4); (ledgerByYear[y] = ledgerByYear[y] || []).push(l); });
     const ledgerView = Object.keys(ledgerByYear).sort().reverse().map((y, i) => h('details', { open: i === 0 }, h('summary', null, y + ' — solde en fin de période : ' + fmt(ledgerByYear[y][ledgerByYear[y].length - 1].balance) + ' j'),
       table(['Date', 'Mouvement', { t: 'Variation', n: true }, { t: 'Solde', n: true }], ledgerByYear[y].map(l => h('tr', null, h('td', null, Dates.fr(l.date)), h('td', null, l.label), h('td', { class: 'n ' + (l.delta < 0 ? 'neg' : l.delta > 0 ? 'pos' : 'muted') }, l.delta ? signed(l.delta) : '0'), h('td', { class: 'n' }, fmt(l.balance)))))));
 
-    const adjF = { date: h('input', { type: 'date', value: todayIso() }), days: h('input', { type: 'number', step: '0.25', placeholder: 'ex. +2 ou -1,5' }), reason: h('input', { placeholder: 'Motif (obligatoire)' }) };
-    const opF = { days: h('input', { type: 'number', step: '0.25', value: op ? op.days : '' }), reason: h('input', { placeholder: 'Motif (obligatoire)' }) };
+    const adjF = { date: h('input', { type: 'date', value: todayIso() }), days: h('input', { type: 'number', step: '0.25', placeholder: 'ex. +2 ou -1,5' }), reason: h('input', { placeholder: 'Motif (facultatif)' }) };
+    const opF = { days: h('input', { type: 'number', step: '0.25', value: op ? op.days : '' }), reason: h('input', { placeholder: 'Motif (facultatif)' }) };
     const af = app.absForm;
 
     return h('div', null,
@@ -410,35 +418,32 @@
         h('div', { class: 'kpi' }, h('b', null, cur && cur.started ? fmt(cur.planifie) : '—'), h('span', null, 'planifiés (à venir)'))),
       yr.warnings.map(w => h('div', { class: 'alert' }, w)),
       af ? absenceForm(emp, af.abs, af.prefill) : null,
-      h('div', { class: 'card' }, h('h2', null, 'Soldes par année'), yearsTable),
-      emp.history && Object.keys(emp.history).length ? h('div', { class: 'card' }, h('h2', null, 'Historique avant ' + st.settings.startYear),
-        h('p', { class: 'muted' }, 'Repris tel quel de la feuille de calcul brut (non recalculé) : le reliquat de fin ' + (st.settings.startYear - 1) + ' sert de point de départ au calcul.'),
-        table(['Année', { t: 'Jours pris', n: true }, { t: 'Reliquat fin d\'année', n: true }], Object.keys(emp.history).sort().map(y => h('tr', null, h('td', null, y), h('td', { class: 'n' }, emp.history[y].pris != null ? fmt(emp.history[y].pris) : '—'), h('td', { class: 'n' }, emp.history[y].reliq != null ? fmt(emp.history[y].reliq) : '—'))))) : null,
-      h('div', { class: 'card' }, h('h2', null, 'Absences'),
+      h('div', { class: 'card' }, h('h2', null, 'Historique congés'),
+        hist && Object.keys(hist).length ? h('p', { class: 'muted' }, 'Années en grisé : reprises telles quelles de la feuille de calcul brut (non recalculées) ; le reliquat de fin ' + (st.settings.startYear - 1) + ' sert de point de départ au calcul.') : null,
+        yearsTable),
+      h('div', { class: 'card' }, h('h2', null, 'Détail des congés et absences'),
         abs.length ? table(['Type', 'Période', { t: 'Jours', n: true }, 'Origine', ''], abs.map(a => h('tr', null,
           h('td', null, TYPES[a.type].label, a.status === 'demande' ? h('span', { class: 'chip lock' }, 'demandé') : null),
           h('td', null, Dates.fr(a.start) + (a.end !== a.start ? ' → ' + Dates.fr(a.end) : ''), a.note ? h('div', { class: 'muted' }, a.note) : null),
-          h('td', { class: 'n' }, fmt(a.days)),
+          h('td', { class: 'n' }, fmt(a.days), a.hours ? h('span', { class: 'muted' }, ' (' + fmt(a.hours) + ' h)') : null),
           h('td', null, a.source === 'import' ? h('span', { class: 'chip import' }, 'import') : h('span', { class: 'chip' }, 'manuel'), a.locked && a.source === 'import' ? h('span', { class: 'chip lock' }, 'corrigé') : null),
           h('td', { class: 'n' }, h('button', { class: 'small', onclick: () => { app.absForm = { abs: a }; render(); window.scrollTo(0, 0); } }, 'Modifier'), ' ',
-            h('button', { class: 'small danger', onclick: guard(async () => { const why = prompt('Motif de l\'annulation :'); if (why == null) return; if (!why.trim()) throw new Error('Un motif est requis'); app.store.append('absence.cancel', a.id, {}, why.trim()); toast('Absence annulée'); }) }, 'Annuler'))))) : h('div', { class: 'muted' }, 'Aucune absence.')),
+            h('button', { class: 'small danger', onclick: guard(async () => { if (!confirm('Annuler cette absence ?')) return; app.store.append('absence.cancel', a.id, {}, ''); toast('Absence annulée'); }) }, 'Annuler'))))) : h('div', { class: 'muted' }, 'Aucune absence.')),
       h('div', { class: 'card' }, h('h2', null, 'Corrections du solde'),
         h('p', { class: 'muted' }, 'Un ajustement ajoute une ligne datée au grand livre (jamais d\'écrasement) ; le reliquat de départ est le solde au ' + Dates.fr(op ? op.asOf : '2022-12-31') + '.'),
         h('div', { class: 'row' }, field('Reliquat de départ (jours)', opF.days), field('Motif', opF.reason),
           h('div', null, h('button', { onclick: guard(async () => {
             if (opF.days.value === '') throw new Error('Saisissez un nombre de jours');
-            if (!opF.reason.value.trim()) throw new Error('Un motif est requis');
             app.store.append('opening.set', id, { asOf: op ? op.asOf : '2022-12-31', days: parseFloat(opF.days.value), source: 'manual' }, opF.reason.value.trim()); toast('Reliquat corrigé');
           }) }, 'Corriger le reliquat'))),
         h('div', { class: 'row' }, field('Date', adjF.date), field('Jours (+/−)', adjF.days), field('Motif', adjF.reason),
           h('div', null, h('button', { onclick: guard(async () => {
             const d = parseFloat(adjF.days.value);
             if (!adjF.date.value || isNaN(d) || d === 0) throw new Error('Date et nombre de jours non nul requis');
-            if (!adjF.reason.value.trim()) throw new Error('Un motif est requis');
-            app.store.append('adjustment.add', app.store.newId('adj'), { empId: id, date: adjF.date.value, days: d, reason: adjF.reason.value.trim() }, adjF.reason.value.trim()); toast('Ajustement ajouté');
+            app.store.append('adjustment.add', app.store.newId('adj'), { empId: id, date: adjF.date.value, days: d, reason: adjF.reason.value.trim() || 'Ajustement' }, adjF.reason.value.trim()); toast('Ajustement ajouté');
           }) }, 'Ajouter un ajustement'))),
         adjs.length ? table(['Date', 'Motif', { t: 'Jours', n: true }, ''], adjs.map(a => h('tr', null, h('td', null, Dates.fr(a.date)), h('td', null, a.reason), h('td', { class: 'n' }, signed(a.days)),
-          h('td', { class: 'n' }, h('button', { class: 'small danger', onclick: guard(async () => { const why = prompt('Motif de l\'annulation :'); if (!why || !why.trim()) return; app.store.append('adjustment.void', a.id, {}, why.trim()); }) }, 'Annuler'))))) : null),
+          h('td', { class: 'n' }, h('button', { class: 'small danger', onclick: guard(async () => { if (!confirm('Annuler cet ajustement ?')) return; app.store.append('adjustment.void', a.id, {}, ''); }) }, 'Annuler'))))) : null),
       h('div', { class: 'card' }, h('h2', null, 'Grand livre'), ledgerView.length ? ledgerView : h('div', { class: 'muted' }, 'Aucun mouvement.')));
   }
 
@@ -446,11 +451,12 @@
   const OPTIONS = {
     family: ['Célibataire', 'Marié(e)', 'Divorcé(e)', 'Veuf(ve)'],
     company: ['HRC Consulting', 'Horeca Export'],
-    contract: ['CDI', 'CDD', 'Intérim', 'Stage', 'Apprentissage', 'Démission', 'Fin de contrat', 'Licencié(e)', 'Retraite'],
-    category: ['Cadre', 'Agent de maîtrise', 'Employé', 'Ouvrier', 'Dirigeant']
+    contract: ['CDI Validé', 'CDI en période d\'essai', 'CDI en redéploiement', 'CDI non validé', 'Démission'],
+    category: ['Actif', 'En Formation', 'Recruté', 'Sortant', 'Non validé', 'Période d\'Essai'],
+    job: ['Directeur', 'Superviseur', 'Technicien Support', 'Superviseur en charge de saisie', 'Opératrice de saisie']
   };
   const PROFILE_FIELDS = [
-    ['Emploi', [['company', 'Société', 'list'], ['companyEntry', 'Entrée dans la société actuelle (transfert)', 'date'], ['job', 'Poste / qualification'], ['dept', 'Service'], ['category', 'Statut', 'list'], ['contract', 'Contrat', 'list'], ['contractEnd', 'Fin de contrat', 'date']]],
+    ['Emploi', [['company', 'Société', 'list'], ['companyEntry', 'Entrée dans la société actuelle (transfert)', 'date'], ['job', 'Poste / qualification', 'combo'], ['dept', 'Service'], ['category', 'Statut', 'list'], ['contract', 'Contrat', 'list'], ['contractEnd', 'Fin de contrat', 'date']]],
     ['Identité', [['birth', 'Date de naissance', 'date'], ['nationality', 'Nationalité'], ['cin', 'CIN'], ['family', 'Situation familiale', 'list'], ['children', 'Enfants à charge', 'number'], ['phone', 'Téléphone'], ['email', 'E-mail', 'email'], ['address', 'Adresse']]],
     ['Contact en cas d\'urgence', [['emergencyName', 'Nom'], ['emergencyPhone', 'Téléphone']]],
     ['Social', [['cnss', 'N° CNSS']]]
@@ -521,6 +527,7 @@
     const inp = {};
     const mk = (k, type) => {
       const v = emp ? emp[k] : null;
+      if (type === 'combo') { const dl = h('datalist', { id: 'dl-' + k }, OPTIONS[k].map(o => h('option', { value: o }))); return h('span', { style: 'display:block' }, h('input', { type: 'text', list: 'dl-' + k, value: v == null ? '' : v, placeholder: 'Choisir ou saisir' }), dl); }
       if (type === 'list') { const opts = OPTIONS[k]; return h('select', null, h('option', { value: '' }, '—'), (v && !opts.includes(v) ? [v] : []).concat(opts).map(o => h('option', { value: o, selected: o === v }, o))); }
       return h('input', { type: type || 'text', value: v == null ? '' : v, step: type === 'number' ? '1' : null, min: type === 'number' ? '0' : null });
     };
@@ -530,7 +537,7 @@
       hire: h('input', { type: 'date', value: emp && emp.hire ? emp.hire : '' }),
       exit: h('input', { type: 'date', value: emp && emp.exit ? emp.exit : '' }),
       notes: h('textarea', { placeholder: 'Notes internes' }, emp && emp.notes ? emp.notes : ''),
-      reason: h('input', { placeholder: emp ? 'Motif de la modification (obligatoire)' : 'Motif (facultatif)' })
+      reason: h('input', { placeholder: emp ? 'Motif de la modification (facultatif)' : 'Motif (facultatif)' })
     };
     return h('div', { class: 'card' }, h('h2', null, emp ? 'Modifier la fiche' : 'Nouvelle fiche salarié'),
       h('h3', null, 'Base'),
@@ -546,9 +553,8 @@
           if (!emp && st.employees.has(id)) throw new Error('Ce matricule existe déjà');
           if (!base.name.value.trim()) throw new Error('Nom requis');
           if (!base.hire.value) throw new Error('Date d\'entrée requise');
-          if (emp && !base.reason.value.trim()) throw new Error('Indiquez un motif pour que la modification soit tracée dans le journal');
           const data = { matricule: emp ? emp.matricule : mat, name: base.name.value.trim(), hire: base.hire.value, exit: base.exit.value || null, notes: base.notes.value.trim(), source: emp ? emp.source : 'manual' };
-          for (const k in inp) { const v = inp[k].value.trim(); data[k] = k === 'children' ? (v === '' ? null : parseInt(v, 10)) : v; }
+          for (const k in inp) { const el = inp[k].tagName === 'SPAN' ? inp[k].querySelector('input') : inp[k]; const v = el.value.trim(); data[k] = k === 'children' ? (v === '' ? null : parseInt(v, 10)) : v; }
           if (emp) { data.locked = true; data.profileLocked = true; }
           app.store.append('employee.set', id, data, base.reason.value.trim());
           app.newEmp = false; app.editStaff = false;
@@ -572,6 +578,12 @@
           h('div', null, h('h1', null, e.name, staffStatus(x)), h('div', { class: 'muted' }, (e.company ? e.company + ' · ' : '') + 'Matricule ' + e.matricule + (e.job ? ' · ' + e.job : '') + ' · entrée le ' + Dates.fr(e.hire) + (e.companyEntry && e.companyEntry !== e.hire ? ' (dans la société depuis le ' + Dates.fr(e.companyEntry) + ')' : '') + (e.exit ? ' · sortie le ' + Dates.fr(e.exit) : '')),
             h('div', { style: 'margin-top:6px' }, years != null ? h('span', { class: 'pill-chip' }, years + (years > 1 ? ' ans' : ' an') + ' d\'ancienneté') : null, e.profileLocked ? h('span', { class: 'chip lock' }, 'fiche corrigée dans le portail') : null)))),
         h('div', { class: 'actions', style: 'margin-top:0' }, h('button', { onclick: () => go('employee/' + encodeURIComponent(id)) }, 'Voir les congés'),
+          h('button', { class: 'danger', onclick: guard(async () => {
+            const n = Array.from(st.absences.values()).filter(a => a.empId === id && Projection.isValid(a)).length;
+            if (!confirm('Supprimer la fiche de ' + e.name + ' ?\n\nSes ' + n + ' absence(s) et son solde disparaissent du portail (le journal garde la trace). Un nouvel import ne la recréera pas.')) return;
+            app.store.append('employee.del', id, { name: e.name }, '');
+            toast('Fiche supprimée'); go('staff');
+          }) }, 'Supprimer'),
           h('button', { class: 'primary', onclick: () => { app.editStaff = !app.editStaff; render(); } }, 'Modifier la fiche'))),
       app.editStaff ? staffForm(e) : null,
       miss.length ? h('div', { class: 'alert' }, 'À compléter : ' + miss.map(k => ({ company: 'société', cin: 'CIN', cnss: 'N° CNSS', birth: 'date de naissance', family: 'situation familiale', contract: 'contrat', job: 'poste', emergencyName: 'contact d\'urgence (nom)', emergencyPhone: 'contact d\'urgence (téléphone)' })[k]).join(', ')) : null,
@@ -592,7 +604,10 @@
     const fromIso = Dates.iso(from), toIso = Dates.iso(to);
     const prefix = mode === 'year' ? y + '-' : y + '-' + String(m + 1).padStart(2, '0') + '-';
 
-    const emps = Array.from(st.employees.values()).sort(byMat).filter(e => !(e.hire && e.hire > toIso) && !(e.exit && e.exit < fromIso));
+    const calF = app.calFilter || 'active';
+    const former = new Set(employeesInfo().filter(x => x.former).map(x => x.e.id));
+    const emps = Array.from(st.employees.values()).sort(byMat).filter(e => !(e.hire && e.hire > toIso) && !(e.exit && e.exit < fromIso))
+      .filter(e => calF === 'all' || (calF === 'former' ? former.has(e.id) : !former.has(e.id)));
     const idx = new Map();
     for (const a of st.absences.values()) {
       if (!Projection.isValid(a)) continue;
@@ -627,7 +642,7 @@
         const iso = Dates.iso(d);
         const a = mm.get(iso);
         const off = (e.hire && iso < e.hire) || (e.exit && iso > e.exit);
-        if (a) return h('td', { class: 't-' + a.abs.type + (a.half ? ' half' : ''), title: TYPES[a.abs.type].label + ' · ' + Dates.fr(a.abs.start) + ' → ' + Dates.fr(a.abs.end) + ' (' + fmt(a.abs.days) + ' j)' + (a.half ? ' · demi-journée' : ''), onclick: () => { app.keepAbsForm = true; app.absForm = { abs: a.abs }; go('employee/' + encodeURIComponent(e.id)); } }, a.code);
+        if (a) return h('td', { class: 't-' + a.abs.type + (a.half ? ' half' : ''), title: TYPES[a.abs.type].label + ' · ' + Dates.fr(a.abs.start) + ' → ' + Dates.fr(a.abs.end) + ' (' + fmt(a.abs.days) + ' j)' + (a.half ? ' · demi-journée' : ''), onclick: () => { app.keepAbsForm = true; app.absForm = { abs: a.abs }; go('employee/' + encodeURIComponent(e.id)); } }, a.abs.hours ? fmt(a.abs.hours) + 'h' : a.code);
         if (off) return h('td', { class: 'off' });
         if (!Dates.isWorkday(d)) return h('td', { class: 'we' });
         if (st.holidays.has(iso)) return h('td', { class: 'hol', title: (st.holidays.get(iso) || 'Jour férié') + ' (férié)' }, 'F');
@@ -651,6 +666,7 @@
     return h('div', null,
       h('div', { class: 'top' }, h('div', null, h('h1', null, 'Calendrier'), h('p', { class: 'sub' }, mode === 'year' ? 'Année ' + y : MONTHS[m] + ' ' + y)),
         h('div', { class: 'actions', style: 'margin-top:0;align-items:center' },
+          seg([['active', 'Actifs'], ['former', 'Non actifs'], ['all', 'Tous']], calF, k => { app.calFilter = k; render(); }, 'Salariés'),
           seg([['month', 'Mois'], ['year', 'Année']], mode, k => { app.calMode = k; render(); }, 'Affichage'),
           h('button', { onclick: shift(-1), 'aria-label': 'Précédent' }, '←'),
           h('button', { onclick: () => { app.calYear = app.today.getUTCFullYear(); app.calMonth = app.today.getUTCMonth(); render(); } }, 'Aujourd\'hui'),
@@ -819,7 +835,7 @@
       r.holidays ? h('div', null, r.holidays + ' jour(s) férié(s) à ajouter') : null,
       list('Désaccords : vos corrections sont conservées', r.conflicts, 'bad'),
       list('Avertissements', r.warnings, ''),
-      (r.ignored.A || r.ignored.D) ? h('div', { class: 'muted' }, 'Ignorés comme convenu : ' + r.ignored.A + ' « A » (absence) et ' + r.ignored.D + ' « D » (démission).') : null);
+      (r.ignored.D || Object.keys(r.ignored.other).length) ? h('div', { class: 'muted' }, 'Ignorés : ' + [r.ignored.D ? r.ignored.D + ' « D » (démission)' : null].concat(Object.keys(r.ignored.other).map(k => r.ignored.other[k] + ' « ' + k + ' » (code non reconnu)')).filter(Boolean).join(', ') + '.') : null);
   }
 
   // ---------- règles & fériés ----------
@@ -836,7 +852,7 @@
     f.mode = h('select', null, h('option', { value: 'entry', selected: val.monthMode === 'entry' }, 'Le mois d\'entrée compte en entier'), h('option', { value: 'completed', selected: val.monthMode === 'completed' }, 'Mois révolus seulement'));
     f.from = h('input', { type: 'date', value: dr ? dr.effectiveFrom : Dates.iso(Dates.utc(app.today.getUTCFullYear(), 0, 1)) });
     f.label = h('input', { placeholder: 'Intitulé (ex. Prorata à l\'anniversaire)', value: dr ? dr.label : '' });
-    f.reason = h('input', { placeholder: 'Motif du changement (obligatoire)', value: dr ? dr.reason : '' });
+    f.reason = h('input', { placeholder: 'Motif du changement (facultatif)', value: dr ? dr.reason : '' });
     const draft = () => ({
       effectiveFrom: f.from.value, label: f.label.value.trim(), reason: f.reason.value.trim(),
       values: { baseAnnual: parseFloat(f.baseAnnual.value), seniorityStep: parseFloat(f.seniorityStep.value), seniorityBonus: parseFloat(f.seniorityBonus.value), maxAnnual: parseFloat(f.maxAnnual.value), seniorityMethod: f.method.value, monthMode: f.mode.value }
@@ -861,7 +877,6 @@
           app.sim ? h('button', { class: 'primary', onclick: guard(async () => {
             // On applique exactement ce qui a été simulé, complété par le motif saisi depuis
             const d = Object.assign({}, app.sim.data, { reason: f.reason.value.trim(), label: f.label.value.trim() });
-            if (!d.reason) throw new Error('Un motif est requis');
             app.store.append('rule.set', 'rule', d, d.reason); app.sim = null; app.ruleDraft = null; toast('Règles appliquées à partir du ' + Dates.fr(d.effectiveFrom));
           }) }, 'Appliquer ces règles') : null),
         app.sim ? h('div', { style: 'margin-top:14px' }, h('h2', null, 'Impact simulé (à partir du ' + Dates.fr(app.sim.data.effectiveFrom) + ')'),

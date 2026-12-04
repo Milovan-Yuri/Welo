@@ -16,7 +16,8 @@
   }
 
   // Calendrier annuel : une ligne par salarié (col. A nom, col. B embauche), une colonne par jour.
-  // C = congé (compté si lundi-vendredi), F = férié ; A (absence) et D (démission) sont comptés à part, ignorés.
+  // C = congé (compté si lundi-vendredi), F = férié, AM = absence maladie, A = absence, R = récupération,
+  // 0.5 / A5 = demi-journée d'absence, « 2h » = absence de 2 heures ; D (démission) est ignoré.
   function parseCalendarRows(rows) {
     let dateRow = -1;
     for (let i = 0; i < Math.min(rows.length, 15); i++) {
@@ -36,20 +37,26 @@
       rows[i].forEach((c, j) => { if (nbCol < 0 && /^nb\s*(de\s*)?cong/.test(plain(c))) nbCol = j; });
     }
     const holidays = new Set();
-    const ignored = { A: 0, D: 0 };
+    const ignored = { D: 0, other: {} };
     const employees = [];
     for (let i = dateRow + 1; i < rows.length; i++) {
       const r = rows[i];
       const name = String(r[0] || '').trim();
       if (!name || Dates.parse(name) || /^total/i.test(name)) continue;
-      const emp = { name, hire: Dates.parse(r[1]), cDates: [], cTotalRaw: 0, weekendC: 0, nb: null };
+      const emp = { name, hire: Dates.parse(r[1]), cDates: [], cTotalRaw: 0, weekendC: 0, nb: null, others: { MAL: new Map(), ABS: new Map(), REC: new Map() } };
       for (const c of dateCols) {
-        const v = String(r[c.j] || '').trim().toUpperCase();
+        const v = String(r[c.j] == null ? '' : r[c.j]).trim().toUpperCase().replace(/\s+/g, '');
         if (v === 'F') holidays.add(c.iso);
         else if (v === 'C') {
           emp.cTotalRaw++;
           if (c.work) emp.cDates.push(c.iso); else emp.weekendC++;
-        } else if (v === 'A' || v === 'D') ignored[v]++;
+        } else if (v === 'AM') emp.others.MAL.set(c.iso, { w: 1 });
+        else if (v === 'A') emp.others.ABS.set(c.iso, { w: 1 });
+        else if (v === 'R') emp.others.REC.set(c.iso, { w: 1 });
+        else if (/^(0[.,]5|A\.?0?[.,]?5)$/.test(v)) emp.others.ABS.set(c.iso, { w: 0.5 });
+        else if (/^\d+([.,]\d+)?H$/.test(v)) { const hrs = parseFloat(v.replace(',', '.')); if (hrs > 0) emp.others.ABS.set(c.iso, { w: 0, hours: hrs }); }
+        else if (v === 'D') ignored.D++;
+        else if (v) ignored.other[v] = (ignored.other[v] || 0) + 1;
       }
       if (nbCol >= 0) emp.nb = parseNum(r[nbCol]);
       employees.push(emp);

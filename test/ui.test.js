@@ -88,20 +88,20 @@ const ok = m => { n++; console.log('ok  -', m); };
   assert.notStrictEqual(soldeAvant, soldeApres);
   ok('absence manuelle avec demi-journée : 2,5 j décomptés, solde mis à jour (' + soldeAvant + ' → ' + soldeApres + ')');
 
-  // --- Correction de l'ajustement sans motif refusée, puis avec motif
+  // --- Ajustement : le motif est facultatif
   await page.fill('input[placeholder="ex. +2 ou -1,5"]', '2');
   await page.click('button:has-text("Ajouter un ajustement")');
-  await page.waitForSelector('.toast.bad');
-  assert.ok((await page.textContent('.toast.bad')).includes('motif'));
-  await page.fill('.card:has(h2:has-text("Corrections du solde")) >> input[placeholder="Motif (obligatoire)"] >> nth=1', 'Régularisation 2025');
+  await page.waitForSelector('td:has-text("Ajustement")');
+  await page.fill('input[placeholder="ex. +2 ou -1,5"]', '1');
+  await page.fill('.card:has(h2:has-text("Corrections du solde")) >> input[placeholder="Motif (facultatif)"] >> nth=1', 'Régularisation 2025');
   await page.click('button:has-text("Ajouter un ajustement")');
   await page.waitForSelector('td:has-text("Régularisation 2025")');
   await page.screenshot({ path: path.join(SHOTS, '04-fiche.png'), fullPage: true });
-  ok('ajustement : refusé sans motif, accepté avec motif, visible au grand livre');
+  ok('ajustement : accepté sans motif puis avec motif, visible au grand livre');
 
   // --- Modifier une absence importée la verrouille ; ré-import la signale
   await page.click('tr:has-text("import") >> button:has-text("Modifier") >> nth=0');
-  await page.fill('input[placeholder="Motif de la modification (obligatoire)"]', 'Erreur de saisie dans la feuille');
+  await page.fill('input[placeholder="Motif de la modification (facultatif)"]', 'Erreur de saisie dans la feuille');
   await page.click('.card:has(h2:has-text("Modifier l\'absence")) >> button:has-text("Enregistrer")');
   await page.waitForSelector('.chip.lock:has-text("corrigé")');
   ok('absence importée modifiée : marquée « corrigé »');
@@ -113,15 +113,12 @@ const ok = m => { n++; console.log('ok  -', m); };
   await page.waitForSelector('text=Impact simulé');
   assert.strictEqual(await page.inputValue('select >> nth=0'), 'january'); // le choix survit à la simulation
   await page.screenshot({ path: path.join(SHOTS, '05-regles-simulation.png'), fullPage: true });
-  await page.click('button:has-text("Appliquer ces règles")');
-  await page.waitForSelector('.toast.bad');
-  assert.ok((await page.textContent('.toast.bad')).includes('motif'));
-  await page.fill('input[placeholder="Motif du changement (obligatoire)"]', 'Test de changement de méthode');
+  await page.fill('input[placeholder="Motif du changement (facultatif)"]', 'Test de changement de méthode');
   await page.click('button:has-text("Simuler l\'impact")');
   await page.click('button:has-text("Appliquer ces règles")');
   await page.waitForSelector('td:has-text("Test de changement de méthode")');
   assert.ok((await page.textContent('#main')).includes('ancienneté : Au 1er janvier'), 'la méthode appliquée n\'est pas celle simulée');
-  ok('règles : simulation, refus sans motif, application et historique');
+  ok('règles : simulation, application avec motif facultatif et historique');
 
   // --- Journal
   await page.click('#nav a[href="#/journal"]');
@@ -222,9 +219,9 @@ const ok = m => { n++; console.log('ok  -', m); };
   await fld('Date d\'entrée').fill('2026-01-05');
   await fld('CIN').fill('AB123456');
   await fld('N° CNSS').fill('987654321');
-  await fld('Contrat').selectOption('CDD');
+  await fld('Contrat').selectOption('CDI Validé');
   await fld('Société').selectOption('HRC Consulting');
-  await fld('Statut').selectOption('Employé');
+  await fld('Statut').selectOption('En Formation');
   await page.locator('div:has(> label:text-is("Nom")) > input').first().fill('Contact URGENT');
   await page.locator('div:has(> label:text-is("Téléphone")) > input').last().fill('0611223344');
   await fld('Situation familiale').selectOption('Marié(e)');
@@ -232,13 +229,13 @@ const ok = m => { n++; console.log('ok  -', m); };
   await page.click('button:has-text("Enregistrer")');
   await page.waitForSelector('h1:has-text("Test FICHE")');
   const fiche = await page.textContent('#main');
-  assert.ok(fiche.includes('AB123456') && fiche.includes('987654321') && fiche.includes('Marié(e)') && fiche.includes('CDD'));
-  assert.ok(fiche.includes('HRC Consulting') && fiche.includes('Employé') && fiche.includes('Contact URGENT') && fiche.includes('0611223344'), 'société / statut / urgence absents');
+  assert.ok(fiche.includes('AB123456') && fiche.includes('987654321') && fiche.includes('Marié(e)') && fiche.includes('CDI Validé'));
+  assert.ok(fiche.includes('HRC Consulting') && fiche.includes('En Formation') && fiche.includes('Contact URGENT') && fiche.includes('0611223344'), 'société / statut / urgence absents');
   assert.ok(fiche.includes('actif'));
   await page.click('a:has-text("← Salariés")');
   await page.waitForSelector('h2:has-text("Types de contrat")');
   assert.strictEqual((await page.$$('#main tbody tr')).length, nBefore + 1);
-  await page.locator('.list-row:has-text("CDD") label.switch').click(); // CDD devient « sorti »
+  await page.locator('.list-row:has-text("CDI Validé") label.switch').click(); // ce contrat devient « sorti »
   await page.waitForFunction(n => document.querySelectorAll('#main tbody tr').length === n, nBefore);
   await page.click('.seg button:has-text("Anciens")');
   assert.ok((await page.textContent('#main tbody')).includes('Test FICHE'));

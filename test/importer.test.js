@@ -69,7 +69,8 @@ const apply = (store, p) => store.appendMany(p.events);
     const r25 = P.yearRows(st, 'emp-1', TODAY).rows.find(r => r.year === 2025);
     assert.strictEqual(r25.pris, 5);
     assert.ok(p.report.warnings.some(w => /week-end/.test(w)));
-    assert.deepStrictEqual(p.report.ignored, { A: 1, D: 0 });
+    assert.deepStrictEqual(p.report.ignored, { D: 0, other: {} });
+    assert.ok(Array.from(st.absences.values()).some(a => a.type === 'ABS' && a.source === 'import'), 'le « A » du calendrier devient une absence');
     assert.ok(st.holidays.has('2025-01-01'));
   });
 
@@ -109,7 +110,7 @@ const apply = (store, p) => store.appendMany(p.events);
     const src = sources();
     src.calendars[0] = Sheets.parseCalendar(cal(2025, [['HAMID BOUNNA', '09/12/2013', {}], ['IKRAME SKIRI', '20/04/2015', mk(2025, 7, 7, 5)]]));
     const p = Importer.plan(src, s.state(), TODAY);
-    assert.strictEqual(p.report.removedAbsences.length, 1);
+    assert.strictEqual(p.report.removedAbsences.length, 2); // le congé et le « A » (absence) de la feuille d'origine
     apply(s, p);
     assert.strictEqual(P.yearRows(s.state(), 'emp-1', TODAY).rows.find(r => r.year === 2025).pris, 0);
   });
@@ -126,7 +127,7 @@ const apply = (store, p) => store.appendMany(p.events);
     const p = Importer.plan(src, s.state(), TODAY);
     assert.ok(p.report.conflicts.some(c => /reliquat de départ corrigé/.test(c)));
     assert.ok(p.report.conflicts.some(c => /modifiée dans le portail/.test(c)));
-    assert.strictEqual(p.report.removedAbsences.length, 0);
+    assert.strictEqual(p.report.removedAbsences.length, 1); // seul le « A » non corrigé est retiré ; le congé corrigé est conservé
     apply(s, p);
     assert.strictEqual(s.state().openings.get('emp-1').days, 30);
     assert.strictEqual(s.state().absences.get(absId).status, 'valide');
@@ -236,6 +237,41 @@ const apply = (store, p) => store.appendMany(p.events);
     assert.strictEqual(e.hire, '2013-12-09');
     assert.strictEqual(e.companyEntry, '2019-07-01');
     assert.ok(e.history && e.history[2019]);
+  });
+
+  await t('codes AM, A, R, 0.5, A5 et « 3h » du calendrier : types, demi-journées, heures ; rejeu idempotent', async () => {
+    const s = await fresh();
+    const base = sources();
+    const cal0 = base.calendars[base.calendars.length - 1];
+    const emp0 = cal0.employees.find(e => /BOUNNA/i.test(e.name));
+    const mk = (iso, v) => [iso, v];
+    emp0.others = { MAL: new Map([['2026-03-02', { w: 1 }], ['2026-03-03', { w: 1 }]]), ABS: new Map([['2026-03-10', { w: 0.5 }], ['2026-03-11', { w: 0, hours: 3 }]]), REC: new Map([['2026-03-12', { w: 1 }]]) };
+    base.calendars = [Object.assign({}, cal0, { year: 2026 })];
+    const p = Importer.plan(base, s.state(), TODAY);
+    s.appendMany(p.events);
+    const abs = Array.from(s.state().absences.values()).filter(a => a.empId === 'emp-1' && a.start.startsWith('2026-03'));
+    const by = ty => abs.filter(a => a.type === ty);
+    assert.strictEqual(by('MAL').length, 1); assert.strictEqual(by('MAL')[0].days, 2);
+    const absn = by('ABS');
+    assert.ok(absn.some(a => a.days === 0.5 && a.half.length === 1));
+    assert.ok(absn.some(a => a.hours === 3 && a.days === 0.38));
+    assert.strictEqual(by('REC')[0].days, 1);
+    assert.strictEqual(Importer.plan(base, s.state(), TODAY).changes, 0);
+  });
+
+  await t('fiche supprimée : disparaît avec ses congés, n\'est pas recréée par un nouvel import', async () => {
+    const s = await fresh();
+    s.appendMany(Importer.plan(sources(), s.state(), TODAY).events);
+    assert.ok(s.state().employees.has('emp-1') && Array.from(s.state().absences.values()).some(a => a.empId === 'emp-1'));
+    s.append('employee.del', 'emp-1', { name: 'Abdelhamid BOUNNA' }, '');
+    const st = s.state();
+    assert.ok(!st.employees.has('emp-1') && !Array.from(st.absences.values()).some(a => a.empId === 'emp-1'));
+    assert.ok(st.log.some(l => /Fiche supprimée/.test(l.text)));
+    const p = Importer.plan(sources(), s.state(), TODAY);
+    s.appendMany(p.events);
+    assert.ok(!s.state().employees.has('emp-1'));
+    assert.ok(p.report.warnings.some(w => /supprimée/.test(w)));
+    assert.strictEqual(Importer.plan(sources(), s.state(), TODAY).changes, 0);
   });
 
   await t('liste absente : import refusé avec un message clair', async () => {

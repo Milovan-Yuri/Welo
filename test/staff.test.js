@@ -36,4 +36,15 @@ t('detect : feuille avec colonne Contrat = fiche salariés', () => {
 t('refus d\'une feuille sans en-têtes reconnus', () => {
   assert.throws(() => S.parseStaffRows([['a', 'b'], ['1', '2']]));
 });
+t('calendrier : AM, A, R, 0.5, A5, 3h reconnus ; D ignoré ; code inconnu signalé', () => {
+  const iso = ['2026-03-02', '2026-03-03', '2026-03-04', '2026-03-05', '2026-03-06', '2026-03-09', '2026-03-10', '2026-03-11'];
+  const dates = ['Salarié', 'Embauche', ...Array.from({ length: 31 }, (_, i) => '2026-03-' + String(i + 1).padStart(2, '0'))];
+  const row = ['Test PERSONNE', '01/01/2020', 'AM', 'A', 'R', '0.5', 'A5', '3h', 'D', 'ZZ', 'C'];
+  const r = S.parseCalendarRows([dates, row]);
+  const e = r.employees[0];
+  assert.deepStrictEqual([e.others.MAL.size, e.others.REC.size], [1, 1]);
+  assert.strictEqual(e.others.ABS.size, 4);
+  assert.deepStrictEqual(Array.from(e.others.ABS.values()).map(v => v.w + '/' + (v.hours || '')), ['1/', '0.5/', '0.5/', '0/3']);
+  assert.strictEqual(r.ignored.D, 1); assert.deepStrictEqual(r.ignored.other, { ZZ: 1 });
+});
 console.log(n + ' tests passés');

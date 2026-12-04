@@ -46,6 +46,7 @@
       case 'absence.set':
         if (d.status === 'annule') return 'Absence retirée — ' + empName(d.empId);
         return (TYPES[d.type] ? TYPES[d.type].label : d.type) + ' ' + Dates.fr(d.start) + ' → ' + Dates.fr(d.end) + ' (' + (d.days != null ? String(d.days).replace('.', ',') : '?') + ' j) — ' + empName(d.empId);
+      case 'employee.del': return 'Fiche supprimée — ' + (d.name || e.entityId);
       case 'absence.cancel': return 'Absence annulée';
       case 'adjustment.add': return 'Ajustement ' + sg(d.days) + ' j — ' + empName(d.empId) + ' : ' + (d.reason || '');
       case 'adjustment.void': return 'Ajustement annulé';
@@ -62,7 +63,7 @@
   function emptyState() {
     return {
       employees: new Map(), absences: new Map(), adjustments: new Map(), openings: new Map(),
-      holidays: new Map(), holidayKinds: new Map(), holidayOff: new Set(), settings: JSON.parse(JSON.stringify(DEFAULT_SETTINGS)),
+      deleted: new Set(), holidays: new Map(), holidayKinds: new Map(), holidayOff: new Set(), settings: JSON.parse(JSON.stringify(DEFAULT_SETTINGS)),
       rules: [{ effectiveFrom: '1900-01-01', values: Rules.DEFAULT_RULES, label: 'Règles par défaut', base: true }],
       log: []
     };
@@ -74,13 +75,22 @@
       const d = e.data || {};
       switch (e.type) {
         case 'employee.set': {
+          if (st.deleted.has(e.entityId)) { if (d.source === 'manual' && d.hire) st.deleted.delete(e.entityId); else break; }
           const prev = st.employees.get(e.entityId) || { id: e.entityId };
           st.employees.set(e.entityId, Object.assign({}, prev, d, { id: e.entityId }));
           break;
         }
         case 'absence.set': {
+          if (d.empId && st.deleted.has(d.empId)) break;
           const prev = st.absences.get(e.entityId) || { id: e.entityId };
           st.absences.set(e.entityId, Object.assign({}, prev, d, { id: e.entityId }));
+          break;
+        }
+        case 'employee.del': {
+          const id = e.entityId;
+          st.employees.delete(id); st.openings.delete(id); st.deleted.add(id);
+          for (const [k, a] of Array.from(st.absences)) if (a.empId === id) st.absences.delete(k);
+          for (const [k, a] of Array.from(st.adjustments)) if (a.empId === id) st.adjustments.delete(k);
           break;
         }
         case 'absence.cancel': {
@@ -135,6 +145,7 @@
   function contractGuess(v) {
     const p = normContract(v);
     if (!p || p === '(vide)') return null;
+    if (/non valide/.test(p)) return null;
     if (/(demission|sorti|fin de|licenci|depart|inactif|termine|rupture|retrait|ancien|radie|abandon|decede|retraite)/.test(p)) return false;
     if (/(cdi|cdd|ctt|stage|anapec|apprenti|essai|interim|saison|extra|temps|actif|en poste|permanent)/.test(p)) return true;
     return null;

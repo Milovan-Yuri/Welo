@@ -10,12 +10,13 @@
   //  - une correction faite dans le portail (« verrouillée ») n'est jamais écrasée : elle est signalée ;
   //  - une absence annulée dans le portail n'est pas ré-ajoutée : elle est signalée ;
   //  - rejouer le même import ne produit aucun changement.
+  const fmtDays = n => (Math.round(n * 100) / 100).toString().replace('.', ',') + ' j';
   // sources : { list, reliq, calendars:[{year, employees, holidays, ignored}] }
   function plan(sources, st, today) {
     const events = [];
     const rep = {
       newEmployees: [], changedEmployees: [], openings: [], addedAbsences: [], removedAbsences: [],
-      conflicts: [], holidays: 0, warnings: [], ignored: { A: 0, D: 0 }, profiles: [], history: [], staff: null
+      conflicts: [], holidays: 0, warnings: [], ignored: { D: 0, other: {} }, profiles: [], history: [], staff: null
     };
     const list = sources.list;
     const calendars = (sources.calendars || []).slice().sort((a, b) => a.year - b.year);
@@ -65,12 +66,14 @@
       for (const h of cal.holidays) {
         if (!holidays.has(h)) { holidays.add(h); events.push({ type: 'holiday.set', entityId: h, data: { label: 'Férié (calendrier)', kind: 'import' } }); rep.holidays++; }
       }
-      rep.ignored.A += cal.ignored ? cal.ignored.A : 0;
       rep.ignored.D += cal.ignored ? cal.ignored.D : 0;
+      if (cal.ignored && cal.ignored.other) for (const k in cal.ignored.other) rep.ignored.other[k] = (rep.ignored.other[k] || 0) + cal.ignored.other[k];
     }
 
+    const skippedDeleted = [];
     for (const L of people) {
       const id = L.idOverride || 'emp-' + L.matricule;
+      if (st.deleted.has(id)) { skippedDeleted.push(L.name); continue; }
       const hireIso = L.hire ? Dates.iso(L.hire) : null;
       const ex = st.employees.get(id);
       const S = links.get(L);
@@ -148,47 +151,66 @@
         }
         if (e.weekendC) rep.warnings.push(L.name + ' : ' + e.weekendC + ' « C » posé(s) un week-end en ' + cal.year + ' (non décomptés)');
         if (e.nb != null && Math.abs(e.nb - e.cTotalRaw) > 0.01) rep.warnings.push(L.name + ' : colonne « NB congés pris » ' + cal.year + ' = ' + e.nb + ' ≠ ' + e.cTotalRaw + ' « C » comptés');
-        const sheetSet = new Set(sheetDates);
-
-        const present = new Set();
-        const suppressed = new Set();
-        const importAbs = [];
-        for (const a of st.absences.values()) {
-          if (a.empId !== id || a.type !== 'CP') continue;
-          if (Projection.isValid(a)) { a.dates.forEach(d => present.add(d)); if (a.source === 'import') importAbs.push(a); }
-          else if (a.cancelled && a.source === 'import') a.dates.forEach(d => suppressed.add(d));
-        }
-
-        const added = sheetDates.filter(d => !present.has(d) && !suppressed.has(d));
-        for (const d of sheetDates) if (suppressed.has(d)) rep.conflicts.push(L.name + ' : congé du ' + Dates.fr(d) + ' annulé dans le portail mais présent dans la feuille — non ré-ajouté');
-        for (const run of Dates.runs(added, holidays)) {
-          const start = run[0], end = run[run.length - 1];
-          events.push({
-            type: 'absence.set', entityId: 'abs-imp-' + id + '-' + start,
-            data: { empId: id, type: 'CP', start, end, dates: run, half: [], days: run.length, status: 'valide', source: 'import', locked: false, note: 'Import calendrier ' + cal.year }
-          });
-          rep.addedAbsences.push(L.name + ' : ' + Dates.fr(start) + (start !== end ? ' → ' + Dates.fr(end) : '') + ' (' + run.length + ' j)');
-        }
-
-        // Jours retirés de la feuille depuis le dernier import (absences importées uniquement)
-        for (const a of importAbs) {
-          const gone = a.dates.filter(d => d.slice(0, 4) === yStr && !sheetSet.has(d));
-          if (!gone.length) continue;
-          if (a.locked) {
-            rep.conflicts.push(L.name + ' : ' + gone.length + ' jour(s) du ' + Dates.fr(a.start) + ' absents de la feuille mais absence modifiée dans le portail — conservée');
-            continue;
+        const hoursPerDay = st.settings.hoursPerDay || 8;
+        // Synchronise un type d'absence : sheetMap = date → { w (poids du jour), hours }
+        const syncType = (type, sheetMap) => {
+          const sheetSet = new Set(sheetMap.keys());
+          const present = new Set(), suppressed = new Set(), importAbs = [];
+          for (const a of st.absences.values()) {
+            if (a.empId !== id || a.type !== type) continue;
+            if (Projection.isValid(a)) { a.dates.forEach(d => present.add(d)); if (a.source === 'import') importAbs.push(a); }
+            else if (a.cancelled && a.source === 'import') a.dates.forEach(d => suppressed.add(d));
           }
-          const keep = a.dates.filter(d => !gone.includes(d));
-          const half = (a.half || []).filter(d => keep.includes(d));
-          const data = keep.length
-            ? { dates: keep, start: keep[0], end: keep[keep.length - 1], days: keep.length - half.length / 2, half }
-            : { dates: [], days: 0, status: 'annule', removedBy: 'import' };
-          events.push({ type: 'absence.set', entityId: a.id, data });
-          rep.removedAbsences.push(L.name + ' : ' + gone.length + ' jour(s) retiré(s) (' + Dates.fr(gone[0]) + (gone.length > 1 ? '…' : '') + ')');
+          const label = Projection.TYPES[type].label.toLowerCase();
+          const added = Array.from(sheetSet).filter(d => !present.has(d) && !suppressed.has(d)).sort();
+          for (const d of sheetSet) if (suppressed.has(d)) rep.conflicts.push(L.name + ' : ' + label + ' du ' + Dates.fr(d) + ' annulé dans le portail mais présent dans la feuille — non ré-ajouté');
+          // groupes de jours consécutifs de même nature (poids / heures) ; une absence en heures = une ligne par jour
+          const groups = [];
+          for (const d of added) {
+            const m = sheetMap.get(d);
+            const key = m.hours ? 'h' + m.hours + d : 'w' + m.w;
+            const g = groups[groups.length - 1];
+            if (g && g.key === key && !m.hours && Dates.iso(Dates.nextWorkday(Dates.parse(g.dates[g.dates.length - 1]), holidays)) === d) g.dates.push(d);
+            else groups.push({ key, dates: [d], m });
+          }
+          for (const g of groups) {
+            const start = g.dates[0], end = g.dates[g.dates.length - 1];
+            const half = g.m.w === 0.5 ? g.dates.slice() : [];
+            const days = g.m.hours ? Dates.round2(g.m.hours / hoursPerDay) : g.dates.length * (g.m.w === 0.5 ? 0.5 : 1);
+            events.push({
+              type: 'absence.set', entityId: 'abs-imp-' + id + (type === 'CP' ? '' : '-' + type) + '-' + start + (g.m.hours ? '-h' + g.m.hours : g.m.w === 0.5 ? '-d' : ''),
+              data: Object.assign({ empId: id, type, start, end, dates: g.dates, half, days, status: 'valide', source: 'import', locked: false, note: 'Import calendrier ' + cal.year }, g.m.hours ? { hours: g.m.hours } : {})
+            });
+            rep.addedAbsences.push(L.name + ' : ' + Projection.TYPES[type].label + ' ' + Dates.fr(start) + (start !== end ? ' → ' + Dates.fr(end) : '') + ' (' + (g.m.hours ? g.m.hours + ' h' : fmtDays(days)) + ')');
+          }
+          // Jours retirés de la feuille depuis le dernier import (absences importées uniquement)
+          for (const a of importAbs) {
+            const gone = a.dates.filter(d => d.slice(0, 4) === yStr && !sheetSet.has(d));
+            if (!gone.length) continue;
+            if (a.locked) {
+              rep.conflicts.push(L.name + ' : ' + gone.length + ' jour(s) du ' + Dates.fr(a.start) + ' absents de la feuille mais absence modifiée dans le portail — conservée');
+              continue;
+            }
+            const keep = a.dates.filter(d => !gone.includes(d));
+            const half = (a.half || []).filter(d => keep.includes(d));
+            const data = keep.length
+              ? { dates: keep, start: keep[0], end: keep[keep.length - 1], days: keep.length - half.length / 2, half }
+              : { dates: [], days: 0, status: 'annule', removedBy: 'import' };
+            events.push({ type: 'absence.set', entityId: a.id, data });
+            rep.removedAbsences.push(L.name + ' : ' + gone.length + ' jour(s) retiré(s) (' + Dates.fr(gone[0]) + (gone.length > 1 ? '…' : '') + ')');
+          }
+        };
+        const cpMap = new Map(sheetDates.map(d => [d, { w: 1 }]));
+        syncType('CP', cpMap);
+        for (const type of ['MAL', 'ABS', 'REC']) {
+          const m = new Map();
+          for (const [d, v] of (e.others && e.others[type]) || []) if (!hireIso || d >= hireIso) m.set(d, v);
+          syncType(type, m);
         }
       }
     }
 
+    if (skippedDeleted.length) rep.warnings.push('Fiche(s) supprimée(s) dans le portail, ignorée(s) à l\'import : ' + skippedDeleted.join(', '));
     const total = rep.newEmployees.length + rep.changedEmployees.length + rep.openings.length +
       rep.addedAbsences.length + rep.removedAbsences.length + rep.holidays + rep.profiles.length + rep.history.length;
     if (total) {
