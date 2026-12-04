@@ -48,5 +48,13 @@
     return bestD <= Math.max(3, Math.round(tl.length * 0.2)) ? best : null;
   }
 
-  return { normName, letters, lev, findMatch };
+  // Deux noms peuvent désigner la même personne (ordre prénom/nom libre, prénoms abrégés ou composés) :
+  // ils partagent au moins un mot (ou un mot contenu dans l'autre, 3 lettres minimum).
+  function compatible(a, b) {
+    const ta = normName(a).split(/[^A-Z]+/).filter(w => w.length >= 3);
+    const tb = normName(b).split(/[^A-Z]+/).filter(w => w.length >= 3);
+    return ta.some(x => tb.some(y => x === y || x.includes(y) || y.includes(x) || lev(x, y) <= 1));
+  }
+
+  return { normName, letters, lev, findMatch, compatible };
 });

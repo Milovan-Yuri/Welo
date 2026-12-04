@@ -182,6 +182,47 @@ const apply = (store, p) => store.appendMany(p.events);
     assert.ok(p2.report.conflicts.some(c => /cin/.test(c)));
   });
 
+  await t('historique des reliquats avant 2023 conservé ; rejeu sans changement', async () => {
+    const s = await fresh();
+    const src = sources();
+    const p = Importer.plan(src, s.state(), TODAY);
+    s.appendMany(p.events);
+    const h = s.state().employees.get('emp-1').history;
+    assert.ok(h && h[2019] && h[2019].reliq === 19.5 && h[2022].reliq === 32.5, JSON.stringify(h));
+    assert.strictEqual(Importer.plan(src, s.state(), TODAY).changes, 0);
+  });
+
+  await t('même matricule dans deux sociétés : fiche distincte, la première n\'est pas écrasée', async () => {
+    const s = await fresh();
+    s.appendMany(Importer.plan(sources(), s.state(), TODAY).events);
+    const staff = Sheets.parseStaffRows(require('../js/csv').parse([
+      'Société,Matricule,Nom,Date d\'entrée,Contrat,CIN',
+      'Horeca Export,1,BOUNNA Abdelhamid,,CDI,AB1',
+      'HRC Consulting,1,ESSELLAMY Faiza,16/09/2025,CDI,EE9'
+    ].join('\n')));
+    const src = Object.assign(sources(), { staff });
+    const p = Importer.plan(src, s.state(), TODAY);
+    s.appendMany(p.events);
+    const st = s.state();
+    assert.strictEqual(st.employees.get('emp-1').name, 'Abdelhamid BOUNNA');
+    assert.strictEqual(st.employees.get('emp-1').cin, 'AB1');
+    assert.strictEqual(st.employees.get('emp-1').company, 'Horeca Export');
+    const f = st.employees.get('emp-hrc-consulting-1');
+    assert.ok(f && f.name === 'ESSELLAMY Faiza' && f.company === 'HRC Consulting' && f.hire === '2025-09-16');
+    assert.strictEqual(Importer.plan(src, s.state(), TODAY).changes, 0);
+  });
+
+  await t('deux sources salariés (feuille + export) : la première prime, la seconde comble les vides', async () => {
+    const s = await fresh();
+    const csv = require('../js/csv');
+    const a = Sheets.parseStaffRows(csv.parse('Matricule,Nom,Contrat,CIN\n1,BOUNNA Abdelhamid,CDI,\n'));
+    const b = Sheets.parseStaffRows(csv.parse('Matricule,Nom,Contrat,CIN,N° CNSS\n1,BOUNNA Abdelhamid,CDD,AB1,555\n'));
+    const staff = { employees: a.employees.concat(b.employees), contracts: {}, columns: {}, unknownHeaders: [] };
+    s.appendMany(Importer.plan(Object.assign(sources(), { staff }), s.state(), TODAY).events);
+    const e = s.state().employees.get('emp-1');
+    assert.strictEqual(e.contract, 'CDI'); assert.strictEqual(e.cin, 'AB1'); assert.strictEqual(e.cnss, '555');
+  });
+
   await t('liste absente : import refusé avec un message clair', async () => {
     const s = await fresh();
     assert.throws(() => Importer.plan({ calendars: sources().calendars }, s.state(), TODAY), /Liste du personnel/);

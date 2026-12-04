@@ -119,6 +119,7 @@
 
   // Fiche des salariés : l'en-tête est reconnu par mots-clés, l'ordre des colonnes n'a pas d'importance.
   const STAFF_FIELDS = [
+    ['company', /^(societe|entreprise|employeur)/, 'Société'],
     ['matricule', /^(matricule|mat\b|n° ?mat)/, 'Matricule'],
     ['prenom', /^prenoms?$/, 'Prénom'],
     ['nom', /^nom$/, 'Nom'],
@@ -130,6 +131,8 @@
     ['job', /^(poste|fonction|qualification|emploi|intitule)/, 'Poste'],
     ['dept', /^(service|departement|secteur)/, 'Service'],
     ['category', /^(statut|categorie|collège|college)/, 'Catégorie'],
+    ['emergencyPhone', /urgence.*(tel|phone|gsm|portable|mobile|numero)/, 'Urgence : téléphone'],
+    ['emergencyName', /(urgence|personne a prevenir|a prevenir)/, 'Urgence : nom'],
     ['cin', /(^cin\b|carte nationale|n° ?cin)/, 'CIN'],
     ['cnss', /(cnss|immatriculation)/, 'N° CNSS'],
     ['birth', /naissance/, 'Date de naissance'],
@@ -168,7 +171,7 @@
       const hire = Dates.parse(cell(r, 'hire'));
       const exit = Dates.parse(cell(r, 'exit'));
       const profile = {};
-      for (const f of ['contract', 'job', 'dept', 'category', 'cin', 'cnss', 'nationality', 'family', 'phone', 'email', 'address']) {
+      for (const f of ['company', 'emergencyName', 'emergencyPhone', 'contract', 'job', 'dept', 'category', 'cin', 'cnss', 'nationality', 'family', 'phone', 'email', 'address']) {
         const v = cell(r, f); if (v) profile[f] = v;
       }
       const birth = Dates.parse(cell(r, 'birth')); if (birth) profile.birth = Dates.iso(birth);

@@ -135,7 +135,7 @@
   function contractGuess(v) {
     const p = normContract(v);
     if (!p || p === '(vide)') return null;
-    if (/(demission|sorti|fin de|licenci|depart|inactif|termine|rupture|retrait|ancien|radie|abandon|decede)/.test(p)) return false;
+    if (/(demission|sorti|fin de|licenci|depart|inactif|termine|rupture|retrait|ancien|radie|abandon|decede|retraite)/.test(p)) return false;
     if (/(cdi|cdd|ctt|stage|anapec|apprenti|essai|interim|saison|extra|temps|actif|en poste|permanent)/.test(p)) return true;
     return null;
   }

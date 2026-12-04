@@ -222,13 +222,18 @@ const ok = m => { n++; console.log('ok  -', m); };
   await fld('Date d\'entrée').fill('2026-01-05');
   await fld('CIN').fill('AB123456');
   await fld('N° CNSS').fill('987654321');
-  await fld('Contrat').fill('CDD');
+  await fld('Contrat').selectOption('CDD');
+  await fld('Société').selectOption('HRC Consulting');
+  await fld('Statut').selectOption('Employé');
+  await page.locator('div:has(> label:text-is("Nom")) > input').first().fill('Contact URGENT');
+  await page.locator('div:has(> label:text-is("Téléphone")) > input').last().fill('0611223344');
   await fld('Situation familiale').selectOption('Marié(e)');
   await fld('Enfants à charge').fill('2');
   await page.click('button:has-text("Enregistrer")');
   await page.waitForSelector('h1:has-text("Test FICHE")');
   const fiche = await page.textContent('#main');
   assert.ok(fiche.includes('AB123456') && fiche.includes('987654321') && fiche.includes('Marié(e)') && fiche.includes('CDD'));
+  assert.ok(fiche.includes('HRC Consulting') && fiche.includes('Employé') && fiche.includes('Contact URGENT') && fiche.includes('0611223344'), 'société / statut / urgence absents');
   assert.ok(fiche.includes('actif'));
   await page.click('a:has-text("← Salariés")');
   await page.waitForSelector('h2:has-text("Types de contrat")');
@@ -238,6 +243,15 @@ const ok = m => { n++; console.log('ok  -', m); };
   await page.click('.seg button:has-text("Anciens")');
   assert.ok((await page.textContent('#main tbody')).includes('Test FICHE'));
   ok('salariés : fiche complète (CIN, CNSS, famille, enfants), type de contrat décoché → ancien salarié');
+
+  // --- Résumé congés : historique d'avant 2023 (feuille de calcul brut)
+  await page.click('#nav a[href="#/employees"]');
+  await page.waitForSelector('h1:has-text("Résumé congés")');
+  const heads = await page.$$eval('#main thead th', e => e.map(x => x.textContent.trim()));
+  assert.ok(heads.includes('2019') && heads.includes('2022') && heads.includes('2023'), 'colonnes historiques absentes : ' + heads);
+  const rowH = await page.$eval('#main tbody tr:has-text("BOUNNA")', e => e.textContent);
+  assert.ok(/19,5\s*\/|\/\s*19,5/.test(rowH), 'reliquat 2019 de Hamid absent : ' + rowH);
+  ok('résumé congés : colonnes 2019-2022 (jours pris / reliquat) affichées');
 
   // --- Jours fériés : France programmé, tableau religieux collé, jaune dans le calendrier
   await page.click('#nav a[href="#/rules"]');

@@ -15,7 +15,7 @@
     const events = [];
     const rep = {
       newEmployees: [], changedEmployees: [], openings: [], addedAbsences: [], removedAbsences: [],
-      conflicts: [], holidays: 0, warnings: [], ignored: { A: 0, D: 0 }, profiles: [], staff: null
+      conflicts: [], holidays: 0, warnings: [], ignored: { A: 0, D: 0 }, profiles: [], history: [], staff: null
     };
     const list = sources.list;
     const calendars = (sources.calendars || []).slice().sort((a, b) => a.year - b.year);
@@ -29,14 +29,28 @@
     const links = new Map();
     if (staff) {
       for (const S of staff.employees) {
-        let P = S.matricule != null ? people.find(p => p.matricule === S.matricule) : null;
+        let P = S.matricule != null ? people.find(p => p.matricule === S.matricule && !p.idOverride) : null;
+        // Même matricule mais autre personne (deux sociétés numérotent chacune à partir de 1) : fiche distincte
+        if (P && !Match.compatible(P.name, S.name)) {
+          const slug = String(S.profile.company || 'x').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+          const oid = 'emp-' + slug + '-' + S.matricule;
+          const known = st.employees.get(oid);
+          if (known || S.hire) { P = people.find(p => p.idOverride === oid) || { matricule: S.matricule, name: S.name, hire: S.hire || (known && known.hire ? Dates.parse(known.hire) : null), fromStaff: true, idOverride: oid }; if (!people.includes(P)) people.push(P); }
+          else { rep.warnings.push(S.name + ' : même matricule (' + S.matricule + ') qu\'un autre salarié mais sans date d\'entrée — ignoré'); continue; }
+        }
         if (!P && S.matricule == null) P = Match.findMatch({ name: S.name, hire: S.hire }, people.filter(p => !links.has(p)));
         if (!P && S.matricule != null && S.hire) { P = { matricule: S.matricule, name: S.name, hire: S.hire, fromStaff: true }; people.push(P); }
         if (!P) { rep.warnings.push(S.name + ' : fiche salarié non rattachée (ni matricule trouvé, ni correspondance dans la liste) — ignorée'); continue; }
-        if (links.has(P)) { rep.warnings.push(S.name + ' : plusieurs lignes pour le matricule ' + P.matricule + ' — la première est retenue'); continue; }
+        if (links.has(P)) { // sources qui se complètent : la première l'emporte, la suivante comble les vides
+          const first = links.get(P);
+          first.profile = Object.assign({}, S.profile, first.profile);
+          if (!first.exit && S.exit) first.exit = S.exit;
+          if (!first.hire && S.hire) first.hire = S.hire;
+          continue;
+        }
         links.set(P, S);
       }
-      people.sort((a, b) => a.matricule - b.matricule);
+      people.sort((a, b) => a.matricule - b.matricule || String(a.idOverride || '').localeCompare(String(b.idOverride || '')));
       const act = { actifs: 0, sortis: 0, aPreciser: 0 };
       for (const S of staff.employees) {
         const c = Projection.contractActive(st.settings, S.profile.contract);
@@ -57,7 +71,7 @@
     }
 
     for (const L of people) {
-      const id = 'emp-' + L.matricule;
+      const id = L.idOverride || 'emp-' + L.matricule;
       const hireIso = L.hire ? Dates.iso(L.hire) : null;
       const ex = st.employees.get(id);
       const S = links.get(L);
@@ -82,6 +96,24 @@
         }
       }
       const cur = { id, name: L.name, hire: L.hire };
+
+      // Historique de la feuille de calcul brut (avant la première année suivie) : affiché tel quel
+      if (sources.reliq) {
+        const rq = Match.findMatch(cur, sources.reliq.employees);
+        if (rq) {
+          const hist = {};
+          const years = new Set(Object.keys(rq.reliquats).concat(Object.keys(rq.taken)).map(Number));
+          for (const y of years) {
+            if (y >= startYear) continue;
+            const e2 = {}; if (rq.reliquats[y] != null) e2.reliq = rq.reliquats[y]; if (rq.taken[y] != null) e2.pris = rq.taken[y];
+            if (Object.keys(e2).length) hist[y] = e2;
+          }
+          if (Object.keys(hist).length && JSON.stringify(ex ? ex.history || null : null) !== JSON.stringify(hist) && !(ex && ex.history && JSON.stringify(ex.history) === JSON.stringify(hist))) {
+            events.push({ type: 'employee.set', entityId: id, data: { history: hist } });
+            rep.history.push(L.name + ' : ' + Object.keys(hist).sort().join(', '));
+          }
+        }
+      }
 
       // Reliquat de départ (entrés avant la première année suivie)
       if (L.hire && hireIso < startYear + '-01-01') {
@@ -159,13 +191,13 @@
     }
 
     const total = rep.newEmployees.length + rep.changedEmployees.length + rep.openings.length +
-      rep.addedAbsences.length + rep.removedAbsences.length + rep.holidays + rep.profiles.length;
+      rep.addedAbsences.length + rep.removedAbsences.length + rep.holidays + rep.profiles.length + rep.history.length;
     if (total) {
       events.push({
         type: 'import.run', entityId: 'import-' + Dates.iso(today), reason: 'Import des feuilles',
         data: {
           summary: rep.newEmployees.length + ' salarié(s) créé(s), ' + rep.changedEmployees.length + ' modifié(s), ' +
-            rep.addedAbsences.length + ' absence(s) ajoutée(s), ' + rep.removedAbsences.length + ' retirée(s), ' + rep.holidays + ' férié(s), ' + rep.profiles.length + ' fiche(s) complétée(s)'
+            rep.addedAbsences.length + ' absence(s) ajoutée(s), ' + rep.removedAbsences.length + ' retirée(s), ' + rep.holidays + ' férié(s), ' + rep.profiles.length + ' fiche(s) complétée(s), ' + rep.history.length + ' historique(s) de reliquats'
         }
       });
     }

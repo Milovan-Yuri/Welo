@@ -249,16 +249,19 @@
     const q = Match.normName(app.q || '');
     if (q) info = info.filter(x => Match.normName(x.e.name).includes(q) || String(x.e.matricule) === q);
     const years = [];
+    const histYears = Array.from(new Set(employeesInfo().flatMap(x => Object.keys(x.e.history || {})).map(Number))).filter(y => y < st.settings.startYear).sort();
+    histYears.forEach(y => years.push(y));
     for (let y = st.settings.startYear; y <= app.today.getUTCFullYear(); y++) years.push(y);
     const body = info.map(x => h('tr', { class: 'click', onclick: () => go('employee/' + encodeURIComponent(x.e.id)) },
       h('td', { class: 'n' }, x.e.matricule),
       h('td', null, h('span', { class: 'avatar' }, initials(x.e.name)), x.e.name, x.future ? h('span', { class: 'chip' }, 'pas encore entré') : x.former ? h('span', { class: 'chip' }, 'sorti') : null),
       h('td', null, Dates.fr(x.e.hire)),
-      years.map(y => { const r = x.yr.rows.find(r => r.year === y); return r && r.started ? h('td', { class: 'n' }, fmt(r.droit) + ' / ' + fmt(r.pris)) : h('td', { class: 'n muted' }, '—'); }),
+      years.map(y => { if (y < st.settings.startYear) { const hv = (x.e.history || {})[y]; return hv ? h('td', { class: 'n muted', title: y + ' : ' + fmt(hv.pris) + ' j pris, reliquat fin d\'année ' + fmt(hv.reliq) + ' j' }, (hv.pris != null ? fmt(hv.pris) : '—') + ' / ' + (hv.reliq != null ? fmt(hv.reliq) : '—')) : h('td', { class: 'n muted' }, '—'); }
+        const r = x.yr.rows.find(r => r.year === y); return r && r.started ? h('td', { class: 'n' }, fmt(r.droit) + ' / ' + fmt(r.pris)) : h('td', { class: 'n muted' }, '—'); }),
       h('td', { class: 'n ' + (x.cur && x.cur.soldeAjd < 0 ? 'neg' : 'pos') }, h('b', null, x.cur && x.cur.started ? fmt(x.cur.soldeAjd) : '—'))));
     const heads = [{ t: 'Mat.', n: true }, 'Salarié', 'Entrée', ...years.map(y => ({ t: String(y), n: true })), { t: 'Solde', n: true }];
     return h('div', null,
-      h('div', { class: 'top' }, h('div', null, h('h1', null, 'Résumé congés'), h('p', { class: 'sub' }, 'Triés par matricule · cellules : droit acquis / jours pris · solde à ce jour')),
+      h('div', { class: 'top' }, h('div', null, h('h1', null, 'Résumé congés'), h('p', { class: 'sub' }, 'Triés par matricule · depuis ' + st.settings.startYear + ' : droit acquis / jours pris · avant : jours pris / reliquat fin d\'année (feuille de calcul brut) · solde à ce jour')),
         h('div', { class: 'actions', style: 'margin-top:0;align-items:center' },
           nFormer ? bySwitch('Afficher les anciens (' + nFormer + ')', !!app.showFormer, v => { app.showFormer = v; render(); }) : null,
           h('button', { class: 'primary', onclick: () => go('staff') }, 'Fiches salariés'))),
@@ -282,8 +285,14 @@
           const st = app.store.state();
           const mat = parseInt(f.mat.value, 10);
           if (!emp && !(mat > 0)) throw new Error('Matricule requis');
-          const id = emp ? emp.id : 'emp-' + mat;
-          if (!emp && st.employees.has(id)) throw new Error('Ce matricule existe déjà');
+          let id = emp ? emp.id : 'emp-' + mat;
+          const coNew = inp.company ? inp.company.value : '';
+          if (!emp && st.employees.has(id)) {
+            const other = st.employees.get(id);
+            if (!coNew || !other.company || other.company === coNew) throw new Error('Ce matricule existe déjà' + (other.company ? ' dans « ' + other.company + ' »' : '') + ' : choisissez la société si c\'est une autre numérotation');
+            id = 'emp-' + coNew.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') + '-' + mat;
+            if (st.employees.has(id)) throw new Error('Ce matricule existe déjà dans cette société');
+          }
           if (!f.name.value.trim()) throw new Error('Nom requis');
           if (!f.hire.value) throw new Error('Date d\'entrée requise');
           if (emp && !f.reason.value.trim()) throw new Error('Indiquez un motif pour que la modification soit tracée dans le journal');
@@ -402,6 +411,9 @@
       yr.warnings.map(w => h('div', { class: 'alert' }, w)),
       af ? absenceForm(emp, af.abs, af.prefill) : null,
       h('div', { class: 'card' }, h('h2', null, 'Soldes par année'), yearsTable),
+      emp.history && Object.keys(emp.history).length ? h('div', { class: 'card' }, h('h2', null, 'Historique avant ' + st.settings.startYear),
+        h('p', { class: 'muted' }, 'Repris tel quel de la feuille de calcul brut (non recalculé) : le reliquat de fin ' + (st.settings.startYear - 1) + ' sert de point de départ au calcul.'),
+        table(['Année', { t: 'Jours pris', n: true }, { t: 'Reliquat fin d\'année', n: true }], Object.keys(emp.history).sort().map(y => h('tr', null, h('td', null, y), h('td', { class: 'n' }, emp.history[y].pris != null ? fmt(emp.history[y].pris) : '—'), h('td', { class: 'n' }, emp.history[y].reliq != null ? fmt(emp.history[y].reliq) : '—'))))) : null,
       h('div', { class: 'card' }, h('h2', null, 'Absences'),
         abs.length ? table(['Type', 'Période', { t: 'Jours', n: true }, 'Origine', ''], abs.map(a => h('tr', null,
           h('td', null, TYPES[a.type].label, a.status === 'demande' ? h('span', { class: 'chip lock' }, 'demandé') : null),
@@ -431,13 +443,19 @@
   }
 
   // ---------- salariés (fiches) ----------
-  const FAMILY = ['Célibataire', 'Marié(e)', 'Divorcé(e)', 'Veuf(ve)'];
+  const OPTIONS = {
+    family: ['Célibataire', 'Marié(e)', 'Divorcé(e)', 'Veuf(ve)'],
+    company: ['HRC Consulting', 'Horeca Export'],
+    contract: ['CDI', 'CDD', 'Intérim', 'Stage', 'Apprentissage', 'Démission', 'Fin de contrat', 'Licencié(e)', 'Retraite'],
+    category: ['Cadre', 'Agent de maîtrise', 'Employé', 'Ouvrier', 'Dirigeant']
+  };
   const PROFILE_FIELDS = [
-    ['Identité', [['birth', 'Date de naissance', 'date'], ['nationality', 'Nationalité'], ['cin', 'CIN'], ['family', 'Situation familiale', 'family'], ['children', 'Enfants à charge', 'number'], ['phone', 'Téléphone'], ['email', 'E-mail', 'email'], ['address', 'Adresse']]],
-    ['Emploi', [['job', 'Poste'], ['dept', 'Service'], ['category', 'Catégorie / statut'], ['contract', 'Contrat'], ['contractEnd', 'Fin de contrat', 'date']]],
+    ['Emploi', [['company', 'Société', 'list'], ['job', 'Poste / qualification'], ['dept', 'Service'], ['category', 'Statut', 'list'], ['contract', 'Contrat', 'list'], ['contractEnd', 'Fin de contrat', 'date']]],
+    ['Identité', [['birth', 'Date de naissance', 'date'], ['nationality', 'Nationalité'], ['cin', 'CIN'], ['family', 'Situation familiale', 'list'], ['children', 'Enfants à charge', 'number'], ['phone', 'Téléphone'], ['email', 'E-mail', 'email'], ['address', 'Adresse']]],
+    ['Contact en cas d\'urgence', [['emergencyName', 'Nom'], ['emergencyPhone', 'Téléphone']]],
     ['Social', [['cnss', 'N° CNSS']]]
   ];
-  const CORE_FIELDS = ['cin', 'cnss', 'birth', 'family', 'contract', 'job'];
+  const CORE_FIELDS = ['company', 'cin', 'cnss', 'birth', 'family', 'contract', 'job', 'emergencyName', 'emergencyPhone'];
   const missingOf = e => CORE_FIELDS.filter(k => e[k] == null || e[k] === '');
   const showVal = (e, k, type) => {
     const v = e[k];
@@ -474,11 +492,15 @@
     const f = app.staffFilter || 'active';
     const q = Match.normName(app.q || '');
     info = info.filter(x => f === 'all' || (f === 'former' ? x.former : !x.former));
+    const cos = Array.from(new Set(employeesInfo().map(x => x.e.company).filter(Boolean))).sort();
+    const cf = app.staffCompany || '';
+    if (cf) info = info.filter(x => x.e.company === cf);
     if (q) info = info.filter(x => Match.normName(x.e.name).includes(q) || String(x.e.matricule) === q);
     return h('div', null,
       h('div', { class: 'top' }, h('div', null, h('h1', null, 'Salariés'), h('p', { class: 'sub' }, 'Fiches du personnel · actif ou non d\'après le contrat')),
         h('div', { class: 'actions', style: 'margin-top:0;align-items:center' },
           seg([['active', 'Actifs'], ['former', 'Anciens'], ['all', 'Tous']], f, k => { app.staffFilter = k; render(); }, 'Filtre'),
+          cos.length > 1 ? seg([['', 'Sociétés']].concat(cos.map(c => [c, c])), cf, k => { app.staffCompany = k; render(); }, 'Société') : null,
           h('button', { class: 'primary', onclick: () => { app.newEmp = !app.newEmp; render(); } }, '+ Nouvelle fiche'))),
       app.newEmp ? staffForm(null) : null,
       h('div', { class: 'grid' },
@@ -486,11 +508,11 @@
         h('div', { class: 'kpi' }, h('b', null, nF), h('span', null, 'sortis / contrat terminé')),
         h('div', { class: 'kpi' }, h('b', null, nFut), h('span', null, 'pas encore entrés')),
         h('div', { class: 'kpi' }, h('b', null, incomplete), h('span', null, 'fiches à compléter'))),
-      h('div', { class: 'card' }, info.length ? table(['Mat.', 'Salarié', 'Poste', 'Contrat', 'CIN', 'CNSS', 'Téléphone', 'Statut'].map((t, i) => i === 0 ? { t, n: true } : t),
+      h('div', { class: 'card' }, info.length ? table(['Mat.', 'Salarié', 'Société', 'Poste', 'Contrat', 'CIN', 'CNSS', 'Téléphone', 'Statut'].map((t, i) => i === 0 ? { t, n: true } : t),
         info.map(x => { const m = missingOf(x.e).length; return h('tr', { class: 'click', onclick: () => go('staff/' + encodeURIComponent(x.e.id)) },
           h('td', { class: 'n' }, x.e.matricule),
           h('td', null, h('span', { class: 'avatar' }, initials(x.e.name)), x.e.name, m && !x.former ? h('span', { class: 'chip warnc', title: 'Champs manquants : ' + missingOf(x.e).join(', ') }, 'à compléter') : null),
-          h('td', null, x.e.job || ''), h('td', null, x.e.contract || ''), h('td', null, x.e.cin || ''), h('td', null, x.e.cnss || ''), h('td', null, x.e.phone || ''), h('td', null, staffStatus(x))); }))
+          h('td', null, x.e.company || ''), h('td', null, x.e.job || ''), h('td', null, x.e.contract || ''), h('td', null, x.e.cin || ''), h('td', null, x.e.cnss || ''), h('td', null, x.e.phone || ''), h('td', null, staffStatus(x))); }))
         : h('div', { class: 'muted' }, 'Aucune fiche. Faites l\'import initial (fiche des salariés) ou créez-en une.')),
       contractCard(employeesInfo()));
   }
@@ -499,7 +521,7 @@
     const inp = {};
     const mk = (k, type) => {
       const v = emp ? emp[k] : null;
-      if (type === 'family') return h('select', null, h('option', { value: '' }, '—'), (v && !FAMILY.includes(v) ? [v] : []).concat(FAMILY).map(o => h('option', { value: o, selected: o === v }, o)));
+      if (type === 'list') { const opts = OPTIONS[k]; return h('select', null, h('option', { value: '' }, '—'), (v && !opts.includes(v) ? [v] : []).concat(opts).map(o => h('option', { value: o, selected: o === v }, o))); }
       return h('input', { type: type || 'text', value: v == null ? '' : v, step: type === 'number' ? '1' : null, min: type === 'number' ? '0' : null });
     };
     const base = {
@@ -547,12 +569,12 @@
     return h('div', null,
       h('div', { class: 'top' }, h('div', null, h('p', { class: 'sub', style: 'margin-bottom:10px' }, h('a', { href: '#/staff' }, '← Salariés')),
         h('div', { class: 'profile' }, h('span', { class: 'avatar lg' }, initials(e.name)),
-          h('div', null, h('h1', null, e.name, staffStatus(x)), h('div', { class: 'muted' }, 'Matricule ' + e.matricule + (e.job ? ' · ' + e.job : '') + ' · entrée le ' + Dates.fr(e.hire) + (e.exit ? ' · sortie le ' + Dates.fr(e.exit) : '')),
+          h('div', null, h('h1', null, e.name, staffStatus(x)), h('div', { class: 'muted' }, (e.company ? e.company + ' · ' : '') + 'Matricule ' + e.matricule + (e.job ? ' · ' + e.job : '') + ' · entrée le ' + Dates.fr(e.hire) + (e.exit ? ' · sortie le ' + Dates.fr(e.exit) : '')),
             h('div', { style: 'margin-top:6px' }, years != null ? h('span', { class: 'pill-chip' }, years + (years > 1 ? ' ans' : ' an') + ' d\'ancienneté') : null, e.profileLocked ? h('span', { class: 'chip lock' }, 'fiche corrigée dans le portail') : null)))),
         h('div', { class: 'actions', style: 'margin-top:0' }, h('button', { onclick: () => go('employee/' + encodeURIComponent(id)) }, 'Voir les congés'),
           h('button', { class: 'primary', onclick: () => { app.editStaff = !app.editStaff; render(); } }, 'Modifier la fiche'))),
       app.editStaff ? staffForm(e) : null,
-      miss.length ? h('div', { class: 'alert' }, 'À compléter : ' + miss.map(k => ({ cin: 'CIN', cnss: 'N° CNSS', birth: 'date de naissance', family: 'situation familiale', contract: 'contrat', job: 'poste' })[k]).join(', ')) : null,
+      miss.length ? h('div', { class: 'alert' }, 'À compléter : ' + miss.map(k => ({ company: 'société', cin: 'CIN', cnss: 'N° CNSS', birth: 'date de naissance', family: 'situation familiale', contract: 'contrat', job: 'poste', emergencyName: 'contact d\'urgence (nom)', emergencyPhone: 'contact d\'urgence (téléphone)' })[k]).join(', ')) : null,
       PROFILE_FIELDS.map(([title, fields]) => h('div', { class: 'card' }, h('h2', null, title),
         h('div', { class: 'dl' }, fields.map(([k, label, type]) => h('div', null, h('small', null, label), showVal(e, k, type)))))),
       e.notes ? h('div', { class: 'card' }, h('h2', null, 'Notes'), h('p', { style: 'white-space:pre-wrap;margin:0' }, e.notes)) : null,
@@ -638,9 +660,22 @@
 
   // ---------- import initial ----------
   function readFile(f) { return new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result)); r.onerror = () => rej(r.error); r.readAsText(f); }); }
-  function setSource(det) {
+  // Plusieurs sources « salariés » peuvent se compléter (feuille Google + export de bulletins, par exemple)
+  function setStaff(key, data) {
+    const parts = app.importSources.staffParts = app.importSources.staffParts || {};
+    parts[key] = data;
+    const all = Object.keys(parts).sort((a, b) => (a === 'google' ? -1 : b === 'google' ? 1 : 0)).map(k => parts[k]);
+    const contracts = {};
+    all.forEach(p => Object.keys(p.contracts).forEach(c => { contracts[c] = (contracts[c] || 0) + p.contracts[c]; }));
+    app.importSources.staff = {
+      employees: all.flatMap(p => p.employees), contracts,
+      columns: Object.assign({}, ...all.slice().reverse().map(p => p.columns)),
+      unknownHeaders: Array.from(new Set(all.flatMap(p => p.unknownHeaders)))
+    };
+  }
+  function setSource(det, name) {
     if (det.role === 'list') app.importSources.list = det.data;
-    else if (det.role === 'staff') app.importSources.staff = det.data;
+    else if (det.role === 'staff') setStaff(name || 'fichier', det.data);
     else if (det.role === 'reliq') app.importSources.reliq = det.data;
     else if (det.role === 'calendar') app.importSources.calendars[det.year] = det.data;
     else return false;
@@ -671,7 +706,7 @@
             const notes = [];
             for (const f of input.files) {
               const det = Sheets.detect(Csv.parse(await readFile(f)));
-              if (!setSource(det)) notes.push(f.name + ' : type de fichier non reconnu');
+              if (!setSource(det, f.name)) notes.push(f.name + ' : type de fichier non reconnu');
             }
             if (notes.length) toast(notes.join(' · '), true);
             app.importPlan = null; render();
@@ -743,7 +778,7 @@
     const hint = e => /\b(403|404)\b/.test(e.message) ? e.message + ' — classeur non partagé avec ce compte, ou API Google Sheets non activée dans votre projet Google Cloud' : e.message;
     const get = async (id, gid) => { try { return await Sheets.fetchRowsViaApi(app.auth.getToken, id, gid); } catch (e) { throw new Error(hint(e)); } };
     if (s.staffSheetId) {
-      try { app.importSources.staff = Sheets.parseStaffRows(await get(s.staffSheetId, s.staffGid)); }
+      try { setStaff('google', Sheets.parseStaffRows(await get(s.staffSheetId, s.staffGid))); }
       catch (e) { toast('Fiche des salariés : ' + e.message, true); }
     }
     if (s.listSheetId) {
@@ -774,6 +809,7 @@
       staffBox,
       plan.changes ? null : h('div', { class: 'alert ok' }, 'Rien à importer : le portail est déjà à jour avec les feuilles.'),
       list('Fiches complétées (CIN, CNSS, contrat…)', r.profiles),
+      list('Historique des reliquats avant ' + settings.startYear + ' (feuille de calcul brut)', r.history),
       list('Salariés à créer', r.newEmployees), list('Salariés à mettre à jour', r.changedEmployees), list('Reliquats de départ', r.openings),
       list('Absences à ajouter', r.addedAbsences), list('Absences à retirer (retirées de la feuille)', r.removedAbsences),
       r.holidays ? h('div', null, r.holidays + ' jour(s) férié(s) à ajouter') : null,
