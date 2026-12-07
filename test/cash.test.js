@@ -9,7 +9,7 @@ const { Store, MemoryPersistence } = require('../js/store');
     ['Type de Mouvement', 'Qui ??', 'Date', 'Numéro de Facture', 'Fournisseur', 'Détail', 'Montant TTC', 'Remis ?', 'Montant HT', 'TVA', 'Solde Caisse'],
     ['Dépôt', 'Abdel', '02/11/2026', '', '', 'Alimentation', 'dh10 000,00', '', '', '', 'dh12 000,00'],
     ['Achat', 'Faiza', '03/11/2026', 'F-12', 'Papeterie', 'Ramettes', '-dh1 200,50', 'oui', '1 000,42', '200,08', 'dh10 799,50'],
-    ['Achat', 'Faiza', '03/11/2026', 'F-12', 'Papeterie', 'Ramettes', '-dh1 200,50', 'oui', '1 000,42', '200,08', 'dh9 599,00'],
+    ['Achat', 'Faiza', '03/11/2026', 'F-12', 'Papeterie', 'Ramettes', 'dh1 200,50', 'oui', '1 000,42', '200,08', 'dh9 599,00'],
     ['', '', '', '', '', '', '', '', '', '', '']
   ];
   const mk = async () => Store.open(new MemoryPersistence());
@@ -56,6 +56,10 @@ const { Store, MemoryPersistence } = require('../js/store');
     const L = Cash.ledger(Array.from(s.state().cash.values()));
     assert.strictEqual(Cash.balanceAt(L, '2026-11-03'), 9599);
     assert.strictEqual(s.state().cashChecks.get('2026-11-03').counted, 9590);
+  });
+  await t('le sens est imposé par le type', () => {
+    assert.strictEqual(Cash.withSign('Achat', 12), -12); assert.strictEqual(Cash.withSign('Retrait', -5), -5);
+    assert.strictEqual(Cash.withSign('Dépôt', -7), 7); assert.strictEqual(Cash.withSign('Divers', -7), -7);
   });
   console.log(n + ' tests passés');
 })();

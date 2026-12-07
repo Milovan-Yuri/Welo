@@ -6,8 +6,17 @@
 
   // Types de mouvement proposés dans le formulaire ; sens par défaut (+1 entrée, −1 sortie)
   const KINDS = [
-    ['Dépôt', 1], ['Autre entrée', 1], ['Retrait', -1], ['Achat', -1], ['Autre sortie', -1]
+    ['Achat', -1], ['Dépôt', 1], ['Retrait', -1]
   ];
+
+  // Sens imposé par le type : dépôt / entrée = positif ; achat / retrait / sortie = négatif ; autre type : null
+  function signFor(type) {
+    const t = norm(type);
+    if (/^(depot|versement|alimentation|entree|autre entree|report)/.test(t)) return 1;
+    if (/^(achat|retrait|sortie|autre sortie|depense)/.test(t)) return -1;
+    return null;
+  }
+  const withSign = (type, amount) => { const sg = signFor(type); return sg ? Dates.round2(sg * Math.abs(amount)) : amount; };
 
   const norm = s => String(s == null ? '' : s).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 
@@ -55,7 +64,7 @@
       const date = parseDate(g('date')), amount = parseMoney(g('ttc'));
       if (!date || amount == null) { if (r.some(c => String(c || '').trim())) ignored++; continue; }
       entries.push({
-        row: i, date, type: g('type'), who: g('who'), invoice: g('invoice'), supplier: g('supplier'), detail: g('detail'), amount,
+        row: i, date, type: g('type'), who: g('who'), invoice: g('invoice'), supplier: g('supplier'), detail: g('detail'), amount: withSign(g('type'), amount),
         ht: parseMoney(g('ht')), tva: parseMoney(g('tva')), remis: g('remis'), sheetBalance: parseMoney(g('balance'))
       });
     }
@@ -68,7 +77,7 @@
   function plan(parsed, st) {
     const events = [], rep = { added: [], removed: [], skipped: 0, opening: null, check: null };
     const seen = new Map(), want = new Set();
-    const ents = parsed.entries;
+    const ents = parsed.entries.map(e => Object.assign({}, e, { amount: withSign(e.type, e.amount) }));
     const first = ents.find(e => e.sheetBalance != null);
     const fmt = n => String(Dates.round2(n)).replace('.', ',');
     // solde d'ouverture : ce que la feuille avait déjà avant la première ligne
@@ -91,7 +100,7 @@
       want.add(id);
       if (st.cashDeleted.has(id)) { rep.skipped++; return; }
       const cur = st.cash.get(id);
-      if (cur) { if (!cur.locked && cur.who !== e.who) { /* champs secondaires identiques : rien */ } return; }
+      if (cur) { if (!cur.locked && cur.amount !== e.amount) events.push({ type: 'cash.set', entityId: id, data: { amount: e.amount } }); return; }
       events.push({ type: 'cash.set', entityId: id, data: { date: e.date, type: e.type || (e.amount < 0 ? 'Autre sortie' : 'Autre entrée'), who: e.who, invoice: e.invoice, supplier: e.supplier, detail: e.detail, amount: e.amount, ht: e.ht, tva: e.tva, remis: e.remis, ord: idx, imported: true } });
       rep.added.push(e.date + ' · ' + (e.type || '—') + ' · ' + fmt(e.amount) + ' dh' + (e.supplier ? ' · ' + e.supplier : ''));
     });
@@ -124,5 +133,5 @@
     return b;
   }
 
-  return { KINDS, parseMoney, parseDate, parseCashRows, plan, ledger, summary, balanceAt };
+  return { signFor, withSign, KINDS, parseMoney, parseDate, parseCashRows, plan, ledger, summary, balanceAt };
 });

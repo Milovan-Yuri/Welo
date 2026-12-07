@@ -730,37 +730,43 @@
   const cashRows = st => Cash.ledger(Array.from(st.cash.values()));
   const money = n => n == null ? '' : (n < 0 ? '−' : '') + Math.abs(n).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' dh';
 
+  const CASH_SUPPLIERS = ['Marjane', 'Carrefour', 'Droguerie', 'Mme Fatiha', 'Librairie', 'Plombier', 'Électricien', 'Pâtisserie', 'Electroplanet'];
+  const CASH_DETAILS = ['Course Bureau', 'Fourniture Bureau', 'Accessoire Électro', 'Ménage', 'Réparation', 'Activité Social'];
+  const CASH_WHO = ['Abdelhamid', 'Basma', 'FXn'];
+
+  // Liste de choix avec option « Personnalisé » (saisie libre)
+  function choice(list, value, label) {
+    const known = list.includes(value);
+    const sel = h('select', null, h('option', { value: '' }, '—'), list.map(x => h('option', { value: x, selected: x === value }, x)), h('option', { value: '__custom', selected: !!value && !known }, 'Personnalisé…'));
+    const inp = h('input', { value: value && !known ? value : '', placeholder: label + ' (saisie libre)', style: 'margin-top:6px;display:' + (value && !known ? 'block' : 'none') });
+    sel.addEventListener('change', () => { inp.style.display = sel.value === '__custom' ? 'block' : 'none'; if (sel.value === '__custom') inp.focus(); });
+    return { el: h('div', null, h('label', null, label), sel, inp), get: () => (sel.value === '__custom' ? inp.value.trim() : sel.value) };
+  }
+
   function cashForm(st, ent) {
-    const dir0 = ent ? (ent.amount < 0 ? -1 : 1) : -1;
-    const typeNames = Cash.KINDS.map(k => k[0]);
+    const types = Cash.KINDS.map(k => k[0]);
+    if (ent && !types.includes(ent.type)) types.push(ent.type);
     const f = {
-      type: h('input', { value: ent ? ent.type : 'Achat', list: 'cash-types', placeholder: 'Type' }),
-      dir: h('select', null, h('option', { value: '1', selected: dir0 > 0 }, 'Entrée (+)'), h('option', { value: '-1', selected: dir0 < 0 }, 'Sortie (−)')),
+      type: h('select', null, types.map(t => h('option', { value: t, selected: ent ? ent.type === t : t === 'Achat' }, t))),
       date: h('input', { type: 'date', value: ent ? ent.date : todayIso() }),
-      who: h('input', { value: ent ? ent.who || '' : '', placeholder: 'Qui' }),
-      invoice: h('input', { value: ent ? ent.invoice || '' : '', placeholder: 'N° de facture' }),
-      supplier: h('input', { value: ent ? ent.supplier || '' : '', placeholder: 'Fournisseur' }),
-      detail: h('input', { value: ent ? ent.detail || '' : '', placeholder: 'Détail' }),
+      who: choice(CASH_WHO, ent ? ent.who || '' : '', 'Qui'),
+      supplier: choice(CASH_SUPPLIERS, ent ? ent.supplier || '' : '', 'Fournisseur'),
+      detail: choice(CASH_DETAILS, ent ? ent.detail || '' : '', 'Détail'),
       ttc: h('input', { type: 'number', step: '0.01', min: '0', value: ent ? Math.abs(ent.amount) : '' }),
-      ht: h('input', { type: 'number', step: '0.01', value: ent && ent.ht != null ? Math.abs(ent.ht) : '' }),
-      tva: h('input', { type: 'number', step: '0.01', value: ent && ent.tva != null ? Math.abs(ent.tva) : '' }),
-      remis: h('input', { value: ent ? ent.remis || '' : '', placeholder: 'Remis ?' })
+      remis: h('select', null, [['', '—'], ['Oui', 'Oui'], ['Non', 'Non']].map(([v, l]) => h('option', { value: v, selected: ent ? (ent.remis || '') === v : v === '' }, l)))
     };
-    f.type.addEventListener('input', () => { const k = Cash.KINDS.find(x => norm0(x[0]) === norm0(f.type.value)); if (k) f.dir.value = String(k[1]); });
-    const norm0 = x => String(x).trim().toLowerCase();
     return h('div', { class: 'card' }, h('h2', null, ent ? 'Modifier le mouvement de caisse' : 'Nouveau mouvement de caisse'),
-      h('datalist', { id: 'cash-types' }, typeNames.map(t => h('option', { value: t }))),
-      h('div', { class: 'row' }, field('Type', f.type), field('Sens', f.dir), field('Date', f.date), field('Qui', f.who)),
-      h('div', { class: 'row' }, field('N° de facture', f.invoice), field('Fournisseur', f.supplier), field('Détail', f.detail)),
-      h('div', { class: 'row' }, field('Montant TTC (dh)', f.ttc), field('Montant HT', f.ht), field('TVA', f.tva), field('Remis ?', f.remis)),
+      h('div', { class: 'row' }, field('Type', f.type), field('Date', f.date), f.who.el, field('Total TTC (dh)', f.ttc)),
+      h('div', { class: 'row' }, f.supplier.el, f.detail.el, field('Remis à Proximo', f.remis)),
+      h('p', { class: 'muted', style: 'margin:8px 0 0' }, 'Dépôt : ajouté à la caisse · Achat et retrait : retirés de la caisse.'),
       h('div', { class: 'actions' },
         h('button', { class: 'primary', onclick: guard(async () => {
           const v = parseFloat(f.ttc.value);
           if (!f.date.value) throw new Error('Indiquez la date');
           if (!(v > 0)) throw new Error('Indiquez un montant TTC supérieur à 0');
-          const sign = parseInt(f.dir.value, 10), num = x => x.value === '' ? null : Dates.round2(Math.abs(parseFloat(x.value)) * sign);
+          const type = f.type.value, sign = Cash.signFor(type) || (ent && ent.amount < 0 ? -1 : 1);
           const id = ent ? ent.id : app.store.newId('cash');
-          app.store.append('cash.set', id, { date: f.date.value, type: f.type.value.trim() || (sign > 0 ? 'Autre entrée' : 'Autre sortie'), who: f.who.value.trim(), invoice: f.invoice.value.trim(), supplier: f.supplier.value.trim(), detail: f.detail.value.trim(), amount: Dates.round2(v * sign), ht: num(f.ht), tva: num(f.tva), remis: f.remis.value.trim(), ord: ent ? ent.ord : 1e6 + Date.now() % 1e9, locked: true }, '');
+          app.store.append('cash.set', id, { date: f.date.value, type, who: f.who.get(), supplier: f.supplier.get(), detail: f.detail.get(), amount: Dates.round2(v * sign), remis: f.remis.value, ord: ent ? ent.ord : 1e6 + Date.now() % 1e9, locked: true }, '');
           app.cashForm = null; toast('Mouvement enregistré');
         }) }, 'Enregistrer'),
         h('button', { onclick: () => { app.cashForm = null; render(); } }, 'Annuler')));
@@ -800,15 +806,16 @@
       checks.length ? table(['Date', { t: 'Théorique', n: true }, { t: 'Compté', n: true }, { t: 'Écart', n: true }, 'Remarque'], checks.map(([d, c]) => h('tr', null, h('td', null, Dates.fr(d)), h('td', { class: 'n' }, money(c.theoretical)), h('td', { class: 'n' }, money(c.counted)), h('td', { class: 'n ' + (Math.abs(c.diff || 0) > 0.004 ? 'neg' : 'pos') }, money(c.diff)), h('td', null, c.note || '')))) : null);
   }
 
-  const CASH_COLS = [['date', 'Date'], ['type', 'Type'], ['who', 'Qui'], ['invoice', 'N° facture'], ['supplier', 'Fournisseur'], ['detail', 'Détail'], ['in', 'Entrée'], ['out', 'Sortie'], ['ht', 'HT'], ['tva', 'TVA'], ['remis', 'Remis'], ['balance', 'Solde']];
+  const CASH_COLS = [['date', 'Date'], ['type', 'Type'], ['who', 'Qui'], ['supplier', 'Fournisseur'], ['detail', 'Détail'], ['in', 'Entrée'], ['out', 'Sortie'], ['remis', 'Remis à Proximo'], ['balance', 'Solde']];
   const cashCell = (k, r) => k === 'date' ? Dates.fr(r.date) : k === 'in' ? (r.amount > 0 ? String(r.amount).replace('.', ',') : '') : k === 'out' ? (r.amount < 0 ? String(-r.amount).replace('.', ',') : '') : k === 'balance' ? String(r.balance).replace('.', ',') : k === 'ht' || k === 'tva' ? (r[k] == null ? '' : String(Math.abs(r[k])).replace('.', ',')) : (r[k] || '');
 
   function viewCash() {
     const st = app.store.state();
     const all = cashRows(st);
-    const f = app.cashF = app.cashF || { from: '', to: '', q: '', dir: '' };
+    const f = app.cashF = app.cashF || { mode: 'all', month: todayIso().slice(0, 7), year: app.today.getUTCFullYear(), from: '', to: '', q: '', dir: '' };
+    const range = f.mode === 'month' && f.month ? [f.month + '-01', f.month + '-31'] : f.mode === 'year' ? [f.year + '-01-01', f.year + '-12-31'] : f.mode === 'custom' ? [f.from, f.to] : ['', ''];
     const q = f.q.trim().toLowerCase();
-    const rows = all.filter(r => (!f.from || r.date >= f.from) && (!f.to || r.date <= f.to) && (!f.dir || (f.dir === 'in') === (r.amount > 0)) && (!q || [r.type, r.who, r.invoice, r.supplier, r.detail].join(' ').toLowerCase().includes(q)));
+    const rows = all.filter(r => (!range[0] || r.date >= range[0]) && (!range[1] || r.date <= range[1]) && (!f.dir || (f.dir === 'in') === (r.amount > 0)) && (!q || [r.type, r.who, r.invoice, r.supplier, r.detail].join(' ').toLowerCase().includes(q)));
     const bal = all.length ? all[all.length - 1].balance : 0;
     const mStart = todayIso().slice(0, 7) + '-01';
     const mSum = Cash.summary(all, mStart, todayIso()), fSum = Cash.summary(rows);
@@ -831,12 +838,15 @@
         h('div', { class: 'tile s3' }, h('div', null, h('div', { class: 'lbl' }, 'Dernier contrôle'), h('div', { class: 'val' }, lastCheck ? Dates.fr(lastCheck[0]) : '—'), lastCheck ? h('small', { class: Math.abs(lastCheck[1].diff || 0) > 0.004 ? 'neg' : 'pos' }, 'écart ' + money(lastCheck[1].diff)) : null))),
       app.cashForm ? cashForm(st, edit) : null,
       h('div', { class: 'card' },
-        h('div', { class: 'row' }, field('Du', dateIn(f.from, v => { f.from = v; render(); })), field('Au', dateIn(f.to, v => { f.to = v; render(); })),
+        h('div', { class: 'row' }, field('Période', seg([['all', 'Tout'], ['month', 'Mois'], ['year', 'Année'], ['custom', 'Personnalisé']], f.mode, k => { f.mode = k; render(); }, 'Période')),
+          f.mode === 'month' ? field('Mois', (() => { const i = h('input', { type: 'month', value: f.month }); i.addEventListener('change', () => { f.month = i.value; render(); }); return i; })()) : null,
+          f.mode === 'year' ? field('Année', (() => { const ys = Array.from(new Set(all.map(r => +r.date.slice(0, 4)).concat([app.today.getUTCFullYear()]))).sort((a, b) => b - a); const sl = h('select', null, ys.map(y => h('option', { value: y, selected: y === +f.year }, y))); sl.addEventListener('change', () => { f.year = +sl.value; render(); }); return sl; })()) : null,
+          f.mode === 'custom' ? [field('Du', dateIn(f.from, v => { f.from = v; render(); })), field('Au', dateIn(f.to, v => { f.to = v; render(); }))] : null,
           field('Sens', (() => { const s = h('select', null, [['', 'Tous'], ['in', 'Entrées'], ['out', 'Sorties']].map(([v, l]) => h('option', { value: v, selected: f.dir === v }, l))); s.addEventListener('change', () => { f.dir = s.value; render(); }); return s; })()),
           field('Recherche', search)),
         h('p', { class: 'muted', style: 'margin:10px 0 0' }, rows.length + ' ligne(s) · entrées ' + money(fSum.in) + ' · sorties ' + money(fSum.out))),
-      h('div', { class: 'card' }, shown.length ? table(CASH_COLS.map(c => ({ t: c[1], n: ['in', 'out', 'ht', 'tva', 'balance'].includes(c[0]) })).concat(['']), shown.map(r => h('tr', null,
-        CASH_COLS.map(([k]) => h('td', { class: ['in', 'out', 'ht', 'tva', 'balance'].includes(k) ? 'n' + (k === 'in' ? ' pos' : k === 'out' ? ' neg' : '') : '' }, cashCell(k, r))),
+      h('div', { class: 'card' }, shown.length ? table(CASH_COLS.map(c => ({ t: c[1], n: ['in', 'out', 'balance'].includes(c[0]) })).concat(['']), shown.map(r => h('tr', null,
+        CASH_COLS.map(([k]) => h('td', { class: ['in', 'out', 'balance'].includes(k) ? 'n' + (k === 'in' ? ' pos' : k === 'out' ? ' neg' : '') : '' }, cashCell(k, r))),
         h('td', null, h('button', { class: 'small', onclick: () => { app.cashForm = { id: r.id }; render(); window.scrollTo(0, 0); } }, 'Modifier'), ' ',
           h('button', { class: 'small danger', onclick: guard(async () => { if (!confirm('Supprimer cette ligne de caisse ?')) return; app.store.append('cash.del', r.id, {}, ''); toast('Ligne supprimée'); }) }, 'Supprimer'))))) : h('div', { class: 'muted' }, all.length ? 'Aucun mouvement pour ces filtres.' : 'Aucun mouvement : importez le journal de caisse ci-dessous ou ajoutez un mouvement.'),
         rows.length > 300 ? h('p', { class: 'muted', style: 'margin:10px 0 0' }, 'Les 300 plus récents sont affichés ; le téléchargement contient les ' + rows.length + ' lignes.') : null),
