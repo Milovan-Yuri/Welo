@@ -103,16 +103,21 @@
       if (sources.reliq) {
         const rq = Match.findMatch(cur, sources.reliq.employees);
         if (rq) {
-          const hist = {};
+          const hist = {}, ref = {};
           const years = new Set(Object.keys(rq.reliquats).concat(Object.keys(rq.taken)).map(Number));
           for (const y of years) {
-            if (y >= startYear) continue;
             const e2 = {}; if (rq.reliquats[y] != null) e2.reliq = rq.reliquats[y]; if (rq.taken[y] != null) e2.pris = rq.taken[y];
-            if (Object.keys(e2).length) hist[y] = e2;
+            if (!Object.keys(e2).length) continue;
+            if (y < startYear) hist[y] = e2; else ref[y] = e2; // ref : valeurs de la feuille, pour contrôler le calcul du portail
           }
-          if (Object.keys(hist).length && JSON.stringify(ex ? ex.history || null : null) !== JSON.stringify(hist) && !(ex && ex.history && JSON.stringify(ex.history) === JSON.stringify(hist))) {
-            events.push({ type: 'employee.set', entityId: id, data: { history: hist } });
-            rep.history.push(L.name + ' : ' + Object.keys(hist).sort().join(', '));
+          const same = (a, b) => JSON.stringify(a || null) === JSON.stringify(b || null);
+          const data = {};
+          if (Object.keys(hist).length && !same(ex && ex.history, hist)) data.history = hist;
+          if (Object.keys(ref).length && !same(ex && ex.sheetRef, ref)) data.sheetRef = ref;
+          if (Object.keys(data).length) {
+            events.push({ type: 'employee.set', entityId: id, data });
+            if (data.history) rep.history.push(L.name + ' : ' + Object.keys(hist).sort().join(', '));
+            else rep.profiles.push(L.name + ' : valeurs de contrôle de la feuille');
           }
         }
       }

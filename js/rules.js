@@ -16,8 +16,13 @@
     // 'december'    : palier pris en compte au 31 décembre (toute l'année)
     seniorityMethod: 'anniversary',
     // 'entry'     : le mois d'entrée compte en entier ; 'completed' : mois révolus seulement
-    monthMode: 'entry'
+    monthMode: 'entry',
+    // 'none' : les congés non pris se cumulent sans limite ; 'oneYear' : au 1er janvier, le report est
+    // plafonné au droit de l'année précédente (cumul sur 2 années consécutives, art. 240)
+    carryLimit: 'none'
   };
+
+  const CARRY_LABELS = { none: 'Report illimité (pas d\'expiration)', oneYear: 'Report limité à l\'année précédente (art. 240, cumul sur 2 ans)' };
 
   const METHOD_LABELS = {
     anniversary: 'Prorata à la date anniversaire',
@@ -58,5 +63,5 @@
     return { days: annual / 12, annual };
   }
 
-  return { DEFAULT_RULES, METHOD_LABELS, rulesAt, annualRate, monthAccrual };
+  return { DEFAULT_RULES, METHOD_LABELS, CARRY_LABELS, rulesAt, annualRate, monthAccrual };
 });

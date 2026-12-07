@@ -274,6 +274,24 @@ const ok = m => { n++; console.log('ok  -', m); };
   assert.strictEqual(dl2.suggestedFilename(), 'navette-sans-societe-2025-03.csv');
   ok('navette de paie : lignes par salarié, congés payés du mois, saisie conservée, export CSV');
 
+  // --- Mouvements : filtres et export
+  await page.click('#nav a[href="#/movements"]');
+  await page.waitForSelector('h1:has-text("Mouvements")');
+  await page.fill('.card:has(label:text-is("Du")) >> div:has(> label:text-is("Du")) > input', '2025-01-01');
+  await page.waitForSelector('#main tbody tr');
+  const nCp = (await page.$$('#main tbody tr')).length;
+  assert.ok(nCp > 0, 'aucun congé listé');
+  assert.ok(!(await page.textContent('#main tbody')).includes('Acquisition'));
+  await page.locator('label.switch:has-text("Acquisitions")').click();
+  await page.waitForFunction(() => document.querySelector('#main tbody').textContent.includes('Acquisition'));
+  await page.locator('label.switch:has-text("Congé pris")').click(); // décoche les congés : plus de ligne « Congé annuel »
+  await page.waitForFunction(() => !document.querySelector('#main tbody').textContent.includes('Congé annuel'));
+  await page.screenshot({ path: path.join(SHOTS, '15-mouvements.png'), fullPage: true });
+  const [dl3] = await Promise.all([page.waitForEvent('download'), page.click('button:has-text("Télécharger (CSV Excel)")')]);
+  assert.ok(/^mouvements-.*\.csv$/.test(dl3.suggestedFilename()));
+  assert.ok((await page.textContent('#main')).includes('Contrôle avec la feuille de calcul brut'));
+  ok('mouvements : filtres congés / absences / acquisitions, export CSV, carte de contrôle');
+
   // --- Suppression d'une fiche (doublon)
   await page.click('#nav a[href="#/staff"]');
   await page.click('.seg button:has-text("Anciens")');

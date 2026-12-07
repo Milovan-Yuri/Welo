@@ -209,6 +209,13 @@
     const rows = [];
     for (let y = startYear; y <= lastYear; y++) {
       if (hireY > y) { rows.push({ year: y, started: false }); continue; }
+      // Limite du report (règle) : le solde reporté au 1er janvier ne dépasse pas le droit de l'année précédente
+      let expired = 0;
+      const prevRow = rows[rows.length - 1];
+      if (y > startYear && prevRow && prevRow.started && Rules.rulesAt(st.rules, y + '-01-01').carryLimit === 'oneYear' && bal > prevRow.droit) {
+        expired = Dates.round2(bal - Math.max(0, prevRow.droit));
+        bal = Dates.round2(bal - expired);
+      }
       const ms = accrualMonths(st, emp, y);
       const droit = Dates.round2(ms.reduce((s, x) => s + x.days, 0));
       // Rien n'est acquis tant que le salarié n'est pas entré (entrée postérieure à aujourd'hui)
@@ -236,14 +243,18 @@
       const solde = Dates.round2(bal + droit + adj - pris);
       const soldeAjd = y === lastYear ? Dates.round2(bal + acquis + adjAjd - prisAjd) : solde;
       rows.push({
-        year: y, started: true, report: Dates.round2(bal), droit, acquis,
+        year: y, started: true, report: Dates.round2(bal), expired, droit, acquis,
         adj: Dates.round2(adj), pris: Dates.round2(pris), prisAjd: Dates.round2(prisAjd),
         planifie: Dates.round2(pris - prisAjd), solde, soldeAjd, byType,
         annualRate: ms.length ? ms[ms.length - 1].annual : null
       });
       bal = solde;
     }
-    return { rows, warnings, current: rows[rows.length - 1] };
+    const cur = rows[rows.length - 1];
+    if (cur && cur.started && cur.annualRate && cur.soldeAjd > 2 * cur.annualRate + 0.001 && Rules.rulesAt(st.rules, todayIso).carryLimit !== 'oneYear') {
+      warnings.push('Solde de ' + String(cur.soldeAjd).replace('.', ',') + ' j supérieur au cumul de 2 ans (' + String(Dates.round2(2 * cur.annualRate)).replace('.', ',') + ' j, art. 240) : vérifiez les congés pris ou activez la limite de report dans Règles');
+    }
+    return { rows, warnings, current: cur };
   }
 
   // Grand livre : mouvements jusqu'à aujourd'hui, avec solde courant
@@ -267,6 +278,9 @@
           delta: m.days
         });
       }
+    }
+    for (const r of yearRows(st, empId, today).rows) {
+      if (r.started && r.expired > 0) lines.push({ date: r.year + '-01-01', order: 0.5, kind: 'expiry', label: 'Report expiré au 01/01/' + r.year + ' (cumul limité à 2 ans, art. 240)', delta: -r.expired });
     }
     for (const a of st.adjustments.values()) {
       if (a.empId !== empId || a.voided || a.date > todayIso || a.date.slice(0, 4) < String(startYear)) continue;

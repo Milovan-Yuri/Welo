@@ -114,4 +114,25 @@ t('dates : plages consécutives (week-end et férié ne coupent pas)', () => {
   assert.deepStrictEqual(r.map(x => x.length), [5, 1]);
 });
 
+t('limite du report (art. 240) : le solde reporté est plafonné au droit de l\'année précédente, avec ligne au grand livre', () => {
+  const events = [
+    ev(1, 'employee.set', 'emp-9', { matricule: 9, name: 'Test REPORT', hire: '2015-04-20' }),
+    ev(2, 'opening.set', 'emp-9', { asOf: '2022-12-31', days: 40 })
+  ];
+  const libre = P.reduce(events);
+  const rl = P.yearRows(libre, 'emp-9', TODAY);
+  assert.strictEqual(rl.rows.find(r => r.year === 2024).report, rl.rows.find(r => r.year === 2023).solde); // sans limite : tout se cumule
+  assert.ok(rl.warnings.some(w => /art\. 240/.test(w)), 'alerte de cumul > 2 ans');
+  const limite = P.reduce(events.concat([ev(3, 'rule.set', 'rule', { effectiveFrom: '2024-01-01', label: 'limite', reason: '', values: { carryLimit: 'oneYear' } })]));
+  const r = P.yearRows(limite, 'emp-9', TODAY);
+  const r23 = r.rows.find(r => r.year === 2023), r24 = r.rows.find(r => r.year === 2024);
+  assert.strictEqual(r23.expired, 0); // la limite s'applique à partir de 2024
+  assert.strictEqual(r24.report, r23.droit); // report ramené au droit 2023
+  assert.strictEqual(r24.expired, Dates.round2(r23.solde - r23.droit));
+  const led = P.ledger(limite, 'emp-9', TODAY);
+  const line = led.find(l => l.kind === 'expiry');
+  assert.ok(line && line.delta === -r24.expired && line.date === '2024-01-01');
+  assert.strictEqual(led[led.length - 1].balance, r.current.soldeAjd); // grand livre = tableau annuel
+});
+
 console.log('\n' + n + ' tests passés');

@@ -68,6 +68,7 @@
     id: '<rect x="3" y="5" width="18" height="14" rx="3"/><circle cx="9" cy="11" r="2"/><path d="M6 16c.4-1.6 1.6-2.4 3-2.4s2.6.8 3 2.4M14.5 10h4M14.5 13.5h3"/>',
     users: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c0-3.6 2.9-6 6.5-6s6.5 2.4 6.5 6"/><circle cx="17.5" cy="9" r="2.5"/><path d="M17 14.2c2.6.2 4.5 2 4.5 4.8"/>',
     calendar: '<rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4M16 3v4"/>',
+    swap: '<path d="M7 7h12l-3-3M17 17H5l3 3"/>',
     wallet: '<rect x="3" y="6" width="18" height="13" rx="3"/><path d="M3 10h18M16 14.5h2"/>',
     import: '<path d="M12 16V4M7 9l5-5 5 5"/><path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/>',
     rules: '<path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/>',
@@ -77,7 +78,7 @@
   const icon = n => '<svg viewBox="0 0 24 24" aria-hidden="true">' + ICONS[n] + '</svg>';
 
   // ---------- routage ----------
-  const NAV = [['home', 'Accueil', 'home'], ['staff', 'Salariés', 'id'], ['employees', 'Résumé congés', 'users'], ['calendar', 'Calendrier', 'calendar'], ['payroll', 'Navette de paie', 'wallet'], ['import', 'Import initial', 'import'], ['rules', 'Règles & fériés', 'rules'], ['journal', 'Journal', 'journal'], ['settings', 'Paramètres', 'settings']];
+  const NAV = [['home', 'Accueil', 'home'], ['staff', 'Salariés', 'id'], ['employees', 'Résumé congés', 'users'], ['movements', 'Mouvements', 'swap'], ['calendar', 'Calendrier', 'calendar'], ['payroll', 'Navette de paie', 'wallet'], ['import', 'Import initial', 'import'], ['rules', 'Règles & fériés', 'rules'], ['journal', 'Journal', 'journal'], ['settings', 'Paramètres', 'settings']];
   function route() {
     const m = (location.hash || '#/home').replace(/^#\//, '').split('/');
     const name = m[0] === 'sync' ? 'settings' : (m[0] || 'home');
@@ -111,7 +112,7 @@
     ss.title = app.vault ? 'Drive connecté' + (app.store.meta.lastSync ? ' · ' + app.store.meta.lastSync.slice(0, 16).replace('T', ' ') : '') : 'Données locales uniquement';
 
     const main = document.getElementById('main');
-    const views = { home: viewHome, staff: viewStaff, employees: viewEmployees, employee: viewEmployee, calendar: viewCalendar, payroll: viewPayroll, import: viewImport, rules: viewRules, journal: viewJournal, settings: viewSettings };
+    const views = { home: viewHome, staff: viewStaff, employees: viewEmployees, employee: viewEmployee, calendar: viewCalendar, payroll: viewPayroll, movements: viewMovements, import: viewImport, rules: viewRules, journal: viewJournal, settings: viewSettings };
     let node;
     try { node = (views[r.name] || viewHome)(r.param); }
     catch (e) { console.error(e); node = h('div', { class: 'card' }, h('div', { class: 'alert bad' }, 'Erreur d\'affichage : ' + e.message)); }
@@ -390,7 +391,7 @@
       h('td', { class: 'n' }, hist[y].reliq != null ? fmt(hist[y].reliq) : '—'), h('td', { class: 'n' }, 'feuille calcul brut')));
     const yearsTable = table(['Année', { t: 'Report', n: true }, { t: 'Droit', n: true }, { t: 'Ajust.', n: true }, { t: 'Pris', n: true }, { t: 'Planifié', n: true }, { t: 'Solde fin d\'année', n: true }, { t: 'Autres absences', n: true }],
       histRows.concat(yr.rows.map(r => r.started
-        ? h('tr', null, h('td', null, r.year), h('td', { class: 'n' }, fmt(r.report)), h('td', { class: 'n' }, fmt(r.droit), r.annualRate ? h('span', { class: 'muted' }, ' (' + fmt(r.annualRate) + ' j/an)') : null), h('td', { class: 'n' }, r.adj ? signed(r.adj) : ''), h('td', { class: 'n' }, fmt(r.pris)), h('td', { class: 'n muted' }, r.planifie ? fmt(r.planifie) : ''), h('td', { class: 'n' }, h('b', null, fmt(r.solde))),
+        ? h('tr', null, h('td', null, r.year), h('td', { class: 'n' }, fmt(r.report), r.expired ? h('span', { class: 'muted', title: 'Report expiré (art. 240)' }, ' (−' + fmt(r.expired) + ')') : null), h('td', { class: 'n' }, fmt(r.droit), r.annualRate ? h('span', { class: 'muted' }, ' (' + fmt(r.annualRate) + ' j/an)') : null), h('td', { class: 'n' }, r.adj ? signed(r.adj) : ''), h('td', { class: 'n' }, fmt(r.pris)), h('td', { class: 'n muted' }, r.planifie ? fmt(r.planifie) : ''), h('td', { class: 'n' }, h('b', null, fmt(r.solde))),
           h('td', { class: 'n muted' }, Object.keys(r.byType).filter(k => !TYPES[k].deducts).map(k => TYPES[k].label + ' ' + fmt(r.byType[k])).join(', ')))
         : h('tr', { class: 'muted' }, h('td', null, r.year), h('td', { colspan: 7 }, 'Pas encore entré')))));
 
@@ -594,6 +595,92 @@
       e.notes ? h('div', { class: 'card' }, h('h2', null, 'Notes'), h('p', { style: 'white-space:pre-wrap;margin:0' }, e.notes)) : null,
       h('div', { class: 'card' }, h('h2', null, 'Bulletins de paie & salaire'),
         h('p', { class: 'muted', style: 'margin:0' }, 'À venir : import des fiches de paie pour récupérer salaire, CNSS et autres informations, et suivre la masse salariale.')));
+  }
+
+  // ---------- mouvements (extraction) et contrôle ----------
+  const CAT = { cp: 'Congé pris', abs: 'Absence', acq: 'Acquisition', adj: 'Ajustement / report' };
+  function movementRows(st, f) {
+    const out = [];
+    const from = f.from || '0000-01-01', to = f.to || '9999-12-31';
+    for (const e of Array.from(st.employees.values()).sort(byMat)) {
+      if (f.emp && e.id !== f.emp) continue;
+      if (f.company && (e.company || '') !== f.company) continue;
+      for (const l of Projection.ledger(st, e.id, app.today)) {
+        if (l.date < from || l.date > to) continue;
+        let cat = 'adj', type = l.kind === 'opening' ? 'Reliquat de départ' : l.kind === 'expiry' ? 'Report expiré' : 'Ajustement', hours = null, source = '';
+        if (l.kind === 'accrual') { cat = 'acq'; type = 'Acquisition mensuelle'; }
+        if (l.kind === 'absence') {
+          const a = st.absences.get(l.ref);
+          type = a && TYPES[a.type] ? TYPES[a.type].label : 'Absence';
+          cat = a && a.type === 'CP' ? 'cp' : 'abs';
+          if (a) { hours = a.hours || null; source = a.source === 'import' ? 'import' : 'manuel'; }
+        }
+        if (!f.cats[cat]) continue;
+        out.push({ date: l.date, mat: e.matricule, name: e.name, company: e.company || '', cat: CAT[cat], type, detail: l.label + (hours ? ' · ' + fmt(hours) + ' h' : ''), days: l.days != null ? l.days : Math.abs(l.delta), delta: l.delta, balance: l.balance, source });
+      }
+    }
+    out.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : a.mat - b.mat));
+    return out;
+  }
+  const MOV_COLS = [['date', 'Date'], ['mat', 'Mat.'], ['name', 'Salarié'], ['company', 'Société'], ['cat', 'Catégorie'], ['type', 'Type'], ['detail', 'Détail'], ['days', 'Jours'], ['delta', 'Variation du solde'], ['balance', 'Solde après'], ['source', 'Origine']];
+  const movCell = (k, v) => k === 'date' ? Dates.fr(v) : (k === 'days' || k === 'delta' || k === 'balance') ? fmt(v) : v == null ? '' : String(v);
+  function download(name, text, mime) {
+    const a = h('a', { href: URL.createObjectURL(new Blob([text], { type: mime })), download: name });
+    document.body.appendChild(a); a.click(); a.remove();
+  }
+
+  function viewMovements() {
+    const st = app.store.state();
+    const y = app.today.getUTCFullYear();
+    const f = app.mov = app.mov || { emp: '', company: '', from: y + '-01-01', to: todayIso(), cats: { cp: true, abs: true, acq: false, adj: false } };
+    const emps = Array.from(st.employees.values()).sort(byMat);
+    const cos = Array.from(new Set(emps.map(e => e.company).filter(Boolean))).sort();
+    const rows = movementRows(st, f);
+    const sel = (opts, val, on) => { const s = h('select', null, opts.map(([v, l]) => h('option', { value: v, selected: v === val }, l))); s.addEventListener('change', () => on(s.value)); return s; };
+    const dateIn = (val, on) => { const i = h('input', { type: 'date', value: val }); i.addEventListener('change', () => on(i.value)); return i; };
+    const sumDays = c => Dates.round2(rows.filter(r => r.cat === CAT[c]).reduce((s, r) => s + r.days, 0));
+    const csv = '﻿' + [MOV_COLS.map(c => c[1])].concat(rows.map(r => MOV_COLS.map(([k]) => movCell(k, r[k])))).map(r => r.map(v => /[;"\n]/.test(v) ? '"' + String(v).replace(/"/g, '""') + '"' : v).join(';')).join('\r\n');
+    const shown = rows.slice(-500).reverse();
+    return h('div', null,
+      h('div', { class: 'top' }, h('div', null, h('h1', null, 'Mouvements'), h('p', { class: 'sub' }, 'Détail des congés, absences, acquisitions et ajustements, avec le solde après chaque ligne · extractible')),
+        h('div', { class: 'actions', style: 'margin-top:0' },
+          h('button', { onclick: guard(async () => { try { await navigator.clipboard.writeText([MOV_COLS.map(c => c[1])].concat(rows.map(r => MOV_COLS.map(([k]) => movCell(k, r[k])))).map(r => r.join('\t')).join('\n')); toast('Copié : collez dans Google Sheets ou Excel'); } catch (e) { throw new Error('Copie impossible : utilisez le téléchargement'); } }) }, 'Copier'),
+          h('button', { class: 'primary', onclick: () => { download('mouvements-' + todayIso() + '.csv', csv, 'text/csv;charset=utf-8'); toast('Fichier téléchargé'); } }, 'Télécharger (CSV Excel)'))),
+      h('div', { class: 'card' },
+        h('div', { class: 'row' },
+          field('Salarié', sel([['', 'Tous']].concat(emps.map(e => [e.id, e.matricule + ' · ' + e.name])), f.emp, v => { f.emp = v; render(); })),
+          cos.length ? field('Société', sel([['', 'Toutes']].concat(cos.map(c => [c, c])), f.company, v => { f.company = v; render(); })) : null,
+          field('Du', dateIn(f.from, v => { f.from = v; render(); })), field('Au', dateIn(f.to, v => { f.to = v; render(); }))),
+        h('div', { class: 'row check', style: 'margin-top:10px' }, Object.keys(CAT).map(c => bySwitch(CAT[c] + (c === 'cp' ? 's' : c === 'abs' ? 's' : c === 'acq' ? 's' : 's'), f.cats[c], v => { f.cats[c] = v; render(); }))),
+        h('p', { class: 'muted', style: 'margin:10px 0 0' }, rows.length + ' ligne(s) · congés pris : ' + fmt(sumDays('cp')) + ' j · absences : ' + fmt(sumDays('abs')) + ' j · une absence sur plusieurs jours est datée de son premier jour')),
+      h('div', { class: 'card' }, shown.length ? table(MOV_COLS.map(c => ({ t: c[1], n: ['mat', 'days', 'delta', 'balance'].includes(c[0]) })), shown.map(r => h('tr', null, MOV_COLS.map(([k]) => h('td', { class: ['mat', 'days', 'delta', 'balance'].includes(k) ? 'n' + (k === 'delta' ? (r.delta < 0 ? ' neg' : r.delta > 0 ? ' pos' : ' muted') : '') : '' }, movCell(k, r[k])))))) : h('div', { class: 'muted' }, 'Aucun mouvement pour ces filtres.'),
+        rows.length > 500 ? h('p', { class: 'muted', style: 'margin:10px 0 0' }, 'Les 500 plus récents sont affichés ; le téléchargement contient les ' + rows.length + ' lignes.') : null),
+      controlCard(st));
+  }
+
+  // Contrôle : solde fin d'année du portail et jours pris, face aux valeurs de la feuille de calcul brut
+  function controlCard(st) {
+    const lines = [];
+    const lastYear = app.today.getUTCFullYear();
+    for (const e of Array.from(st.employees.values()).sort(byMat)) {
+      if (!e.sheetRef) continue;
+      const rows = Projection.yearRows(st, e.id, app.today).rows;
+      for (const y of Object.keys(e.sheetRef).map(Number).sort()) {
+        if (y >= lastYear) continue;
+        const r = rows.find(x => x.year === y), s = e.sheetRef[y];
+        if (!r || !r.started) continue;
+        const dSolde = s.reliq != null ? Dates.round2(r.solde - s.reliq) : null;
+        const dPris = s.pris != null ? Dates.round2(r.pris - s.pris) : null;
+        lines.push({ e, y, r, s, dSolde, dPris, bad: (dSolde != null && Math.abs(dSolde) > 0.01) || (dPris != null && Math.abs(dPris) > 0.01) });
+      }
+    }
+    if (!lines.length) return h('div', { class: 'card' }, h('h2', null, 'Contrôle avec la feuille de calcul brut'), h('p', { class: 'muted', style: 'margin:0' }, 'Aucune valeur de contrôle : relancez l\'import (Analyser puis Appliquer) avec la feuille de calcul brut pour comparer les soldes.'));
+    const bad = lines.filter(l => l.bad);
+    return h('div', { class: 'card' }, h('h2', null, 'Contrôle avec la feuille de calcul brut'),
+      h('p', { class: 'muted' }, bad.length ? bad.length + ' écart(s) sur ' + lines.length + ' comparaison(s) (années terminées). Un écart sur les jours pris vient du calendrier ; un écart sur le solde vient d\'un point de départ, d\'un droit ou d\'un ajustement différent.' : 'Aucun écart : le calcul du portail correspond à la feuille sur ' + lines.length + ' comparaison(s).'),
+      bad.length ? table(['Salarié', 'Année', { t: 'Pris portail', n: true }, { t: 'Pris feuille', n: true }, { t: 'Écart pris', n: true }, { t: 'Solde fin portail', n: true }, { t: 'Reliquat feuille', n: true }, { t: 'Écart solde', n: true }],
+        bad.map(l => h('tr', { class: 'click', onclick: () => go('employee/' + encodeURIComponent(l.e.id)) }, h('td', null, l.e.name), h('td', null, l.y), h('td', { class: 'n' }, fmt(l.r.pris)), h('td', { class: 'n' }, l.s.pris != null ? fmt(l.s.pris) : '—'),
+          h('td', { class: 'n ' + (l.dPris ? 'neg' : 'muted') }, l.dPris != null ? signed(l.dPris) : '—'), h('td', { class: 'n' }, fmt(l.r.solde)), h('td', { class: 'n' }, l.s.reliq != null ? fmt(l.s.reliq) : '—'), h('td', { class: 'n ' + (l.dSolde ? 'neg' : 'muted') }, l.dSolde != null ? signed(l.dSolde) : '—')))) : null);
   }
 
   // ---------- navette de paie ----------
@@ -898,21 +985,22 @@
     RULE_FIELDS.forEach(([k, , step]) => { f[k] = h('input', { type: 'number', step, value: val[k] }); });
     f.method = h('select', null, Object.keys(Rules.METHOD_LABELS).map(k => h('option', { value: k, selected: val.seniorityMethod === k }, Rules.METHOD_LABELS[k])));
     f.mode = h('select', null, h('option', { value: 'entry', selected: val.monthMode === 'entry' }, 'Le mois d\'entrée compte en entier'), h('option', { value: 'completed', selected: val.monthMode === 'completed' }, 'Mois révolus seulement'));
+    f.carry = h('select', null, Object.keys(Rules.CARRY_LABELS).map(k => h('option', { value: k, selected: (val.carryLimit || 'none') === k }, Rules.CARRY_LABELS[k])));
     f.from = h('input', { type: 'date', value: dr ? dr.effectiveFrom : Dates.iso(Dates.utc(app.today.getUTCFullYear(), 0, 1)) });
     f.label = h('input', { placeholder: 'Intitulé (ex. Prorata à l\'anniversaire)', value: dr ? dr.label : '' });
     f.reason = h('input', { placeholder: 'Motif du changement (facultatif)', value: dr ? dr.reason : '' });
     const draft = () => ({
       effectiveFrom: f.from.value, label: f.label.value.trim(), reason: f.reason.value.trim(),
-      values: { baseAnnual: parseFloat(f.baseAnnual.value), seniorityStep: parseFloat(f.seniorityStep.value), seniorityBonus: parseFloat(f.seniorityBonus.value), maxAnnual: parseFloat(f.maxAnnual.value), seniorityMethod: f.method.value, monthMode: f.mode.value }
+      values: { baseAnnual: parseFloat(f.baseAnnual.value), seniorityStep: parseFloat(f.seniorityStep.value), seniorityBonus: parseFloat(f.seniorityBonus.value), maxAnnual: parseFloat(f.maxAnnual.value), seniorityMethod: f.method.value, monthMode: f.mode.value, carryLimit: f.carry.value }
     });
     return h('div', null, h('h1', null, 'Règles & jours fériés'),
       h('p', { class: 'sub' }, 'Chaque changement de règle est daté, tracé, et simulé avant application.'),
       h('div', { class: 'card' }, h('h2', null, 'Règles en vigueur au ' + Dates.fr(app.today)),
-        h('div', null, fmt(cur.baseAnnual) + ' j/an · +' + fmt(cur.seniorityBonus) + ' j par tranche de ' + cur.seniorityStep + ' ans (plafond ' + fmt(cur.maxAnnual) + ' j) · ancienneté : ' + Rules.METHOD_LABELS[cur.seniorityMethod] + ' · ' + (cur.monthMode === 'entry' ? 'mois d\'entrée compté' : 'mois révolus')),
+        h('div', null, fmt(cur.baseAnnual) + ' j/an · +' + fmt(cur.seniorityBonus) + ' j par tranche de ' + cur.seniorityStep + ' ans (plafond ' + fmt(cur.maxAnnual) + ' j) · ancienneté : ' + Rules.METHOD_LABELS[cur.seniorityMethod] + ' · ' + (cur.monthMode === 'entry' ? 'mois d\'entrée compté' : 'mois révolus') + ' · ' + Rules.CARRY_LABELS[cur.carryLimit || 'none']),
         h('p', { class: 'muted' }, 'Congés décomptés du lundi au vendredi, hors jours fériés. Barème issu du Code du travail marocain (loi 65-99) : à faire valider par votre conseil juridique.'),
         st.rules.length > 1 ? table(['Effet', 'Intitulé', 'Motif'], st.rules.filter(r => !r.base).map(r => h('tr', null, h('td', null, Dates.fr(r.effectiveFrom)), h('td', null, r.label || Rules.METHOD_LABELS[r.values.seniorityMethod]), h('td', null, r.reason)))) : null),
       h('div', { class: 'card' }, h('h2', null, 'Modifier les règles'),
-        h('div', { class: 'row' }, RULE_FIELDS.map(([k, l]) => field(l, f[k])), field('Ancienneté appréciée', f.method), field('Prorata année d\'entrée', f.mode)),
+        h('div', { class: 'row' }, RULE_FIELDS.map(([k, l]) => field(l, f[k])), field('Ancienneté appréciée', f.method), field('Prorata année d\'entrée', f.mode), field('Report des congés non pris', f.carry)),
         h('div', { class: 'row' }, field('À partir du', f.from), field('Intitulé', f.label), field('Motif', f.reason)),
         h('div', { class: 'actions' },
           h('button', { onclick: guard(async () => {
