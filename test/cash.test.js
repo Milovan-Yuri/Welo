@@ -77,5 +77,11 @@ const { Store, MemoryPersistence } = require('../js/store');
     const L = Cash.ledger(Array.from(s.state().cash.values()));
     assert.strictEqual(L[L.length - 1].balance, 9599);
   });
+  await t('solde initial saisi : remplace celui de la feuille', async () => {
+    const s = await mk();
+    s.append('settings.set', 'settings', { cashOpening: 500 }, '');
+    const pl = Cash.plan(Cash.parseCashRows(rows), s.state());
+    assert.ok(!pl.events.some(e => e.entityId === 'cash-imp-open')); assert.strictEqual(pl.report.opening, null);
+  });
   console.log(n + ' tests passés');
 })();

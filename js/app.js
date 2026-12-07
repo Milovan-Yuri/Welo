@@ -727,7 +727,12 @@
   }
 
   // ---------- caisse ----------
-  const cashRows = st => Cash.ledger(Array.from(st.cash.values()).filter(c => !st.settings.cashStart || c.date >= st.settings.cashStart));
+  const cashRows = st => {
+    const list = Array.from(st.cash.values()).filter(c => !st.settings.cashStart || c.date >= st.settings.cashStart);
+    const o = st.settings.cashOpening;
+    if (o != null && o !== '') list.push({ id: 'cash-opening', synthetic: true, date: st.settings.cashStart || list.reduce((m, c) => (c.date < m ? c.date : m), todayIso()), type: 'Report', who: '', supplier: '', detail: 'Solde initial', amount: Number(o), ord: -2 });
+    return Cash.ledger(list);
+  };
   const money = n => n == null ? '' : (n < 0 ? '−' : '') + Math.abs(n).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' dh';
 
   const CASH_SUPPLIERS = ['Marjane', 'Carrefour', 'Droguerie', 'Mme Fatiha', 'Librairie', 'Plombier', 'Électricien', 'Pâtisserie', 'Electroplanet'];
@@ -778,8 +783,9 @@
     const run = async parsed => { app.cashPlan = Cash.plan(parsed, app.store.state()); app.cashPlan.parsed = parsed; render(); };
     const input = h('input', { type: 'file', accept: '.csv,text/csv' });
     return h('div', { class: 'card' }, h('h2', null, 'Importer le journal de caisse'),
-      h('div', { class: 'row' }, field('Calculer le solde à partir du', (() => { const i = h('input', { type: 'date', value: st.settings.cashStart || '' }); i.addEventListener('change', () => { app.store.append('settings.set', 'settings', { cashStart: i.value }, 'Caisse : début du calcul du solde'); app.cashPlan = null; toast(i.value ? 'Le solde sera calculé à partir du ' + Dates.fr(i.value) + ' : relancez la lecture du journal' : 'Solde calculé sur tout l\'historique'); }); return i; })()),
-        h('div', { class: 'muted', style: 'align-self:end' }, 'Les lignes antérieures sont ignorées ; le solde de départ est repris de la colonne « Solde Caisse » de la feuille. Les lignes sans date ne sont jamais importées.')),
+      h('div', { class: 'row' }, field('Solde initial (dh)', (() => { const i = h('input', { type: 'number', step: '0.01', value: st.settings.cashOpening == null ? '' : st.settings.cashOpening, placeholder: 'repris de la feuille' }); i.addEventListener('change', () => { app.store.append('settings.set', 'settings', { cashOpening: i.value === '' ? null : Dates.round2(parseFloat(i.value)) }, 'Caisse : solde initial'); app.cashPlan = null; toast(i.value === '' ? 'Solde initial repris de la feuille' : 'Solde initial : ' + money(parseFloat(i.value))); }); return i; })()),
+        field('Calculer le solde à partir du', (() => { const i = h('input', { type: 'date', value: st.settings.cashStart || '' }); i.addEventListener('change', () => { app.store.append('settings.set', 'settings', { cashStart: i.value }, 'Caisse : début du calcul du solde'); app.cashPlan = null; toast(i.value ? 'Le solde sera calculé à partir du ' + Dates.fr(i.value) + ' : relancez la lecture du journal' : 'Solde calculé sur tout l\'historique'); }); return i; })()),
+        h('div', { class: 'muted', style: 'align-self:end' }, 'Les lignes antérieures sont ignorées. Solde initial vide : il est repris de la colonne « Solde Caisse » de la feuille ; renseigné : il remplace cette valeur. Les lignes sans date ne sont jamais importées.')),
       h('p', { class: 'muted' }, 'Le journal Google Sheets sert à la reprise initiale. Rejouer l\'import n\'ajoute que les nouvelles lignes ; une ligne corrigée ou supprimée ici n\'est jamais rétablie.'),
       h('div', { class: 'actions' },
         h('button', { onclick: guard(async () => { if (!app.auth) await connectGoogle(); if (!s.cashSheetId) throw new Error('Indiquez le classeur de la caisse dans les paramètres'); await run(Cash.parseCashRows(await Sheets.fetchRowsViaApi(app.auth.getToken, s.cashSheetId, s.cashGid))); }) }, 'Lire depuis Google Sheets'),
@@ -850,8 +856,8 @@
         h('p', { class: 'muted', style: 'margin:10px 0 0' }, rows.length + ' ligne(s) · entrées ' + money(fSum.in) + ' · sorties ' + money(fSum.out))),
       h('div', { class: 'card' }, shown.length ? table(CASH_COLS.map(c => ({ t: c[1], n: ['in', 'out', 'balance'].includes(c[0]) })).concat(['']), shown.map(r => h('tr', null,
         CASH_COLS.map(([k]) => h('td', { class: ['in', 'out', 'balance'].includes(k) ? 'n' + (k === 'in' ? ' pos' : k === 'out' ? ' neg' : '') : '' }, cashCell(k, r))),
-        h('td', null, h('button', { class: 'small', onclick: () => { app.cashForm = { id: r.id }; render(); window.scrollTo(0, 0); } }, 'Modifier'), ' ',
-          h('button', { class: 'small danger', onclick: guard(async () => { if (!confirm('Supprimer cette ligne de caisse ?')) return; app.store.append('cash.del', r.id, {}, ''); toast('Ligne supprimée'); }) }, 'Supprimer'))))) : h('div', { class: 'muted' }, all.length ? 'Aucun mouvement pour ces filtres.' : 'Aucun mouvement : importez le journal de caisse ci-dessous ou ajoutez un mouvement.'),
+        h('td', null, r.synthetic ? null : h('button', { class: 'small', onclick: () => { app.cashForm = { id: r.id }; render(); window.scrollTo(0, 0); } }, 'Modifier'), ' ',
+          r.synthetic ? null : h('button', { class: 'small danger', onclick: guard(async () => { if (!confirm('Supprimer cette ligne de caisse ?')) return; app.store.append('cash.del', r.id, {}, ''); toast('Ligne supprimée'); }) }, 'Supprimer'))))) : h('div', { class: 'muted' }, all.length ? 'Aucun mouvement pour ces filtres.' : 'Aucun mouvement : importez le journal de caisse ci-dessous ou ajoutez un mouvement.'),
         rows.length > 300 ? h('p', { class: 'muted', style: 'margin:10px 0 0' }, 'Les 300 plus récents sont affichés ; le téléchargement contient les ' + rows.length + ' lignes.') : null),
       cashCheckCard(st, all),
       cashImportCard(st));

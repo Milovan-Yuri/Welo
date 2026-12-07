@@ -91,7 +91,8 @@
     const first = ents.find(e => e.sheetBalance != null);
     const fmt = n => String(Dates.round2(n)).replace('.', ',');
     // solde d'ouverture : ce que la feuille avait déjà avant la première ligne
-    if (first) {
+    const manualOpen = st.settings && st.settings.cashOpening != null && st.settings.cashOpening !== '';
+    if (first && !manualOpen) {
       const open = Dates.round2(first.sheetBalance - first.amount);
       if (Math.abs(open) > 0.004) {
         const id = 'cash-imp-open';
