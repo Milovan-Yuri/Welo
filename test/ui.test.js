@@ -77,11 +77,11 @@ const ok = m => { n++; console.log('ok  -', m); };
   await page.click('tr:has-text("Abdelhamid")');
   await page.waitForSelector('h1:has-text("Abdelhamid")');
   const soldeAvant = await page.textContent('.grid .kpi:first-child b');
-  await page.click('button:has-text("+ Absence")');
+  await page.click('button:has-text("+ Mouvement")');
   await page.fill('input[type=date] >> nth=0', '2026-06-08');
   await page.fill('input[type=date] >> nth=1', '2026-06-10');
   await page.check('label:has-text("premier jour") input');
-  assert.ok((await page.textContent('.card:has(h2:has-text("Ajouter une absence"))')).includes('2,5 jour(s)'));
+  assert.ok((await page.textContent('.card:has(h2:has-text("Ajouter un mouvement"))')).includes('2,5 jour(s)'));
   await page.click('button:has-text("Enregistrer")');
   await page.waitForSelector('.toast');
   const soldeApres = await page.textContent('.grid .kpi:first-child b');
@@ -102,7 +102,7 @@ const ok = m => { n++; console.log('ok  -', m); };
   // --- Modifier une absence importée la verrouille ; ré-import la signale
   await page.click('tr:has-text("import") >> button:has-text("Modifier") >> nth=0');
   await page.fill('input[placeholder="Motif de la modification (facultatif)"]', 'Erreur de saisie dans la feuille');
-  await page.click('.card:has(h2:has-text("Modifier l\'absence")) >> button:has-text("Enregistrer")');
+  await page.click('.card:has(h2:has-text("Modifier le mouvement")) >> button:has-text("Enregistrer")');
   await page.waitForSelector('.chip.lock:has-text("corrigé")');
   ok('absence importée modifiée : marquée « corrigé »');
 
@@ -147,7 +147,7 @@ const ok = m => { n++; console.log('ok  -', m); };
   await page.screenshot({ path: path.join(SHOTS, '07b-calendrier-annee.png'), fullPage: true });
   // clic sur un congé existant : ouvre sa modification
   await page.click('.cal.year td.t-CP >> nth=0');
-  await page.waitForSelector('h2:has-text("Modifier l\'absence")');
+  await page.waitForSelector('h2:has-text("Modifier le mouvement")');
   ok('calendrier : vue mois, vue année (12 mois, fériés, total CP), clic sur un congé = modification');
   // clic sur une case libre : ajout pré-rempli
   await page.click('#nav a[href="#/calendar"]');
@@ -156,7 +156,7 @@ const ok = m => { n++; console.log('ok  -', m); };
   await page.waitForSelector('.cal.month td.free');
   const dayTitle = await page.getAttribute('.cal.month td.free >> nth=0', 'title');
   await page.click('.cal.month td.free >> nth=0');
-  await page.waitForSelector('h2:has-text("Ajouter une absence")');
+  await page.waitForSelector('h2:has-text("Ajouter un mouvement")');
   const pre = await page.inputValue('input[type=date] >> nth=0');
   assert.ok(/^\d{4}-\d{2}-\d{2}$/.test(pre) && dayTitle.includes(pre.split('-').reverse().join('/')), 'date non pré-remplie : ' + pre + ' / ' + dayTitle);
   ok('calendrier : clic sur une case libre = ajout pré-rempli (' + pre + ')');
@@ -284,7 +284,7 @@ const ok = m => { n++; console.log('ok  -', m); };
   assert.ok(!(await page.textContent('#main tbody')).includes('Acquisition'));
   await page.locator('label.switch:has-text("Acquisitions")').click();
   await page.waitForFunction(() => document.querySelector('#main tbody').textContent.includes('Acquisition'));
-  await page.locator('label.switch:has-text("Congé pris")').click(); // décoche les congés : plus de ligne « Congé annuel »
+  await page.locator('label.switch:has-text("Congés pris")').click(); // décoche les congés : plus de ligne « Congé annuel »
   await page.waitForFunction(() => !document.querySelector('#main tbody').textContent.includes('Congé annuel'));
   await page.screenshot({ path: path.join(SHOTS, '15-mouvements.png'), fullPage: true });
   const [dl3] = await Promise.all([page.waitForEvent('download'), page.click('button:has-text("Télécharger (CSV Excel)")')]);

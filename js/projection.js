@@ -12,7 +12,8 @@
     PAT: { label: 'Paternité', code: 'P', deducts: false },
     FAM: { label: 'Événement familial', code: 'E', deducts: false },
     SSOL: { label: 'Sans solde', code: 'S', deducts: false },
-    REC: { label: 'Récupération', code: 'R', deducts: false },
+    REC: { label: 'Récupération (jour récupéré)', code: 'R', deducts: false },
+    FTR: { label: 'Férié travaillé (récup due)', code: 'T', deducts: false },
     ABS: { label: 'Absence injustifiée', code: 'A', deducts: false }
   };
 
@@ -257,6 +258,16 @@
     return { rows, warnings, current: cur };
   }
 
+  // Récupérations : jours fériés travaillés (dus) moins jours récupérés ; jamais décomptés des congés
+  function recupBalance(st, empId) {
+    let due = 0, taken = 0;
+    for (const a of st.absences.values()) {
+      if (a.empId !== empId || !isValid(a)) continue;
+      if (a.type === 'FTR') due += daysOf(a); else if (a.type === 'REC') taken += daysOf(a);
+    }
+    return { due: Dates.round2(due), taken: Dates.round2(taken), balance: Dates.round2(due - taken) };
+  }
+
   // Grand livre : mouvements jusqu'à aujourd'hui, avec solde courant
   function ledger(st, empId, today) {
     const emp = st.employees.get(empId);
@@ -319,5 +330,5 @@
     return out;
   }
 
-  return { TYPES, DEFAULT_SETTINGS, sortEvents, reduce, label, yearRows, ledger, simulateRule, accrualMonths, isValid, daysOf, normContract, contractGuess, contractActive, isActive };
+  return { TYPES, DEFAULT_SETTINGS, sortEvents, reduce, label, yearRows, ledger, simulateRule, accrualMonths, isValid, daysOf, recupBalance, normContract, contractGuess, contractActive, isActive };
 });

@@ -45,7 +45,7 @@
       if (!e.hire || e.hire > toIso || (e.exit && e.exit < fromIso)) continue;
       const stillOn = Projection.contractActive(st.settings, e.contract) !== false;
       if (!opts.includeFormer && !stillOn && !e.exit) continue;
-      const tot = { CP: 0, MAL: 0, ABS: 0, SSOL: 0, REC: 0, FAM: 0, MAT: 0, PAT: 0 };
+      const tot = { CP: 0, MAL: 0, ABS: 0, SSOL: 0, REC: 0, FTR: 0, FAM: 0, MAT: 0, PAT: 0 };
       let hours = 0;
       for (const a of st.absences.values()) {
         if (a.empId !== e.id || !Projection.isValid(a)) continue;
@@ -61,7 +61,8 @@
       const exit = e.exit ? Dates.parse(e.exit) : null;
       const s0 = hire > from ? hire : from, s1 = exit && exit < to ? exit : to;
       const present = Math.min(base, monSat(s0, s1));
-      const out = tot.CP + tot.MAL + tot.ABS + tot.SSOL + tot.REC + tot.FAM + tot.MAT + tot.PAT;
+      // la récupération compense un férié travaillé : elle ne réduit pas les jours payés
+      const out = tot.CP + tot.MAL + tot.ABS + tot.SSOL + tot.FAM + tot.MAT + tot.PAT;
       const worked = Math.max(0, Dates.round2(present - out));
       // solde de congés à la fin du mois
       let cumul = 0;
@@ -72,7 +73,8 @@
       const man = st.payroll.get(e.id + '|' + y + '-' + String(m + 1).padStart(2, '0')) || {};
       const notes = [];
       if (tot.MAL) notes.push('Maladie ' + fmt(tot.MAL) + ' j');
-      if (tot.REC) notes.push('Récup ' + fmt(tot.REC) + ' j');
+      if (tot.REC) notes.push('Récup prise ' + fmt(tot.REC) + ' j');
+      if (tot.FTR) notes.push('Férié travaillé ' + fmt(tot.FTR) + ' j (récup due)');
       if (tot.FAM) notes.push('Événement familial ' + fmt(tot.FAM) + ' j');
       if (tot.MAT) notes.push('Maternité ' + fmt(tot.MAT) + ' j');
       if (tot.PAT) notes.push('Paternité ' + fmt(tot.PAT) + ' j');

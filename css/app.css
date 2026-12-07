@@ -143,17 +143,17 @@ details { margin: 6px 0; } summary { cursor: pointer; font-weight: 700; }
 .cal th.mth { color: var(--fg); font-weight: 700; font-size: 12px; text-align: left; padding-left: 8px; background: var(--sand-soft); }
 .cal th.today { background: var(--accent); color: var(--accent-fg); }
 .cal th.we, .cal td.we { background: var(--sand-soft); }
-:root { --c-cp: #3a9a5f; --c-abs: #d9453b; --c-mal: #e48a2f; --c-mat: #c457a6; --c-pat: #8561d1; --c-fam: #4f86e8; --c-ssol: #858b95; --c-rec: #20a39e; --c-hol: #f7d84a; --c-hol-fg: #5b4700; }
+:root { --c-cp: #3a9a5f; --c-abs: #d9453b; --c-mal: #e48a2f; --c-mat: #c457a6; --c-pat: #8561d1; --c-fam: #4f86e8; --c-ssol: #858b95; --c-rec: #20a39e; --c-ftr: #a9722b; --c-hol: #f7d84a; --c-hol-fg: #5b4700; }
 .cal td.hol { background: var(--c-hol); color: var(--c-hol-fg); font-weight: 700; }
 .cal th.hol { background: var(--c-hol); color: var(--c-hol-fg); font-weight: 700; }
 .cal td.off { background: repeating-linear-gradient(135deg, transparent 0 4px, var(--line) 4px 5px); }
 .cal td[class*="t-"] { color: #fff; font-weight: 700; cursor: pointer; }
 .cal td.t-CP { background: var(--c-cp); } .cal td.t-ABS { background: var(--c-abs); } .cal td.t-MAL { background: var(--c-mal); }
 .cal td.t-MAT { background: var(--c-mat); } .cal td.t-PAT { background: var(--c-pat); } .cal td.t-FAM { background: var(--c-fam); }
-.cal td.t-SSOL { background: var(--c-ssol); } .cal td.t-REC { background: var(--c-rec); }
+.cal td.t-SSOL { background: var(--c-ssol); } .cal td.t-REC { background: var(--c-rec); } .cal td.t-FTR { background: var(--c-ftr); }
 .legend .sw-CP { background: var(--c-cp); } .legend .sw-ABS { background: var(--c-abs); } .legend .sw-MAL { background: var(--c-mal); }
 .legend .sw-MAT { background: var(--c-mat); } .legend .sw-PAT { background: var(--c-pat); } .legend .sw-FAM { background: var(--c-fam); }
-.legend .sw-SSOL { background: var(--c-ssol); } .legend .sw-REC { background: var(--c-rec); } .legend .sw-hol { background: var(--c-hol); }
+.legend .sw-SSOL { background: var(--c-ssol); } .legend .sw-REC { background: var(--c-rec); } .legend .sw-FTR { background: var(--c-ftr); } .legend .sw-hol { background: var(--c-hol); }
 .dl { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 14px 22px; margin: 6px 0 0; }
 .dl div > small { display: block; color: var(--muted); font-size: 11.5px; margin-bottom: 2px; }
 .dl div > b { font-weight: 600; word-break: break-word; } .dl div > b.miss { color: var(--muted); font-weight: 400; }

@@ -260,8 +260,9 @@
       h('td', null, Dates.fr(x.e.hire)),
       years.map(y => { if (y < st.settings.startYear) { const hv = (x.e.history || {})[y]; return hv ? h('td', { class: 'n muted', title: y + ' : ' + fmt(hv.pris) + ' j pris, reliquat fin d\'année ' + fmt(hv.reliq) + ' j' }, (hv.pris != null ? fmt(hv.pris) : '—') + ' / ' + (hv.reliq != null ? fmt(hv.reliq) : '—')) : h('td', { class: 'n muted' }, '—'); }
         const r = x.yr.rows.find(r => r.year === y); return r && r.started ? h('td', { class: 'n' }, fmt(r.droit) + ' / ' + fmt(r.pris)) : h('td', { class: 'n muted' }, '—'); }),
-      h('td', { class: 'n ' + (x.cur && x.cur.soldeAjd < 0 ? 'neg' : 'pos') }, h('b', null, x.cur && x.cur.started ? fmt(x.cur.soldeAjd) : '—'))));
-    const heads = [{ t: 'Mat.', n: true }, 'Salarié', 'Entrée', ...years.map(y => ({ t: String(y), n: true })), { t: 'Solde', n: true }];
+      h('td', { class: 'n ' + (x.cur && x.cur.soldeAjd < 0 ? 'neg' : 'pos') }, h('b', null, x.cur && x.cur.started ? fmt(x.cur.soldeAjd) : '—')),
+      (rc => h('td', { class: 'n ' + (rc.due || rc.taken ? '' : 'muted'), title: rc.due || rc.taken ? rc.due + ' j fériés travaillés, ' + rc.taken + ' j récupérés' : 'Aucune récupération' }, rc.due || rc.taken ? signed(rc.balance) : '—'))(Projection.recupBalance(st, x.e.id))));
+    const heads = [{ t: 'Mat.', n: true }, 'Salarié', 'Entrée', ...years.map(y => ({ t: String(y), n: true })), { t: 'Solde', n: true }, { t: 'Récup', n: true }];
     return h('div', null,
       h('div', { class: 'top' }, h('div', null, h('h1', null, 'Résumé congés'), h('p', { class: 'sub' }, 'Triés par matricule · depuis ' + st.settings.startYear + ' : droit acquis / jours pris · avant : jours pris / reliquat fin d\'année (feuille de calcul brut) · solde à ce jour')),
         h('div', { class: 'actions', style: 'margin-top:0;align-items:center' },
@@ -306,10 +307,14 @@
   }
 
   // ---------- fiche salarié ----------
-  function absenceDates(start, end, halfStart, halfEnd) {
+  function absenceDates(start, end, halfStart, halfEnd, type) {
     const st = app.store.state();
     const hol = new Set(st.holidays.keys());
-    const dates = Dates.workdaysBetween(start, end, hol);
+    let dates;
+    if (type === 'FTR') { // jour férié travaillé : on garde les jours choisis, y compris le férié
+      dates = [];
+      for (let t = Dates.parse(start).getTime(); t <= Dates.parse(end).getTime(); t += 86400000) dates.push(Dates.iso(new Date(t)));
+    } else dates = Dates.workdaysBetween(start, end, hol);
     const half = [];
     if (halfStart && dates.length && dates[0] === start) half.push(dates[0]);
     if (halfEnd && dates.length && dates[dates.length - 1] === end && !half.includes(end)) half.push(end);
@@ -331,14 +336,14 @@
     const preview = h('div', { class: 'muted' }, '');
     const upd = () => {
       if (f.start.value && f.end.value && f.end.value >= f.start.value) {
-        const r = absenceDates(f.start.value, f.end.value, f.hs.checked, f.he.checked);
-        preview.textContent = fmt(r.days) + ' jour(s) décompté(s) (lundi-vendredi, hors jours fériés)';
+        const r = absenceDates(f.start.value, f.end.value, f.hs.checked, f.he.checked, f.type.value);
+        preview.textContent = f.type.value === 'FTR' ? fmt(r.days) + ' jour(s) férié(s) travaillé(s) : autant de jours de récupération dus' : f.type.value === 'CP' ? fmt(r.days) + ' jour(s) décompté(s) du solde (lundi-vendredi, hors jours fériés)' : fmt(r.days) + ' jour(s) (lundi-vendredi, hors jours fériés) · ne réduit pas le solde de congés';
       } else preview.textContent = '';
     };
-    [f.start, f.end, f.hs, f.he].forEach(i => i.addEventListener('input', upd));
+    [f.start, f.end, f.hs, f.he, f.type].forEach(i => i.addEventListener('input', upd));
     upd();
-    return h('div', { class: 'card' }, h('h2', null, abs ? 'Modifier l\'absence' : 'Ajouter une absence'),
-      h('div', { class: 'row' }, field('Type', f.type), field('Du', f.start), field('Au (inclus)', f.end), field('Statut', f.status)),
+    return h('div', { class: 'card' }, h('h2', null, abs ? 'Modifier le mouvement' : 'Ajouter un mouvement'),
+      h('div', { class: 'row' }, field('Type de mouvement', f.type), field('Du', f.start), field('Au (inclus)', f.end), field('Statut', f.status)),
       h('div', { class: 'row check' }, h('label', null, f.hs, 'Demi-journée le premier jour'), h('label', null, f.he, 'Demi-journée le dernier jour')),
       h('div', { class: 'row' }, field('Absence en heures (facultatif, un seul jour)', f.hours), field('Commentaire', f.note), field('Motif', f.reason)),
       preview,
@@ -348,13 +353,13 @@
           if (!f.start.value || !f.end.value) throw new Error('Dates requises');
           if (f.end.value < f.start.value) throw new Error('La date de fin précède la date de début');
           if (emp.hire && f.start.value < emp.hire) throw new Error('Le début précède la date d\'entrée (' + Dates.fr(emp.hire) + ')');
-          const r = absenceDates(f.start.value, f.end.value, f.hs.checked, f.he.checked);
+          const r = absenceDates(f.start.value, f.end.value, f.hs.checked, f.he.checked, f.type.value);
           const hrs = parseFloat(f.hours.value);
           if (hrs > 0) {
             if (f.start.value !== f.end.value) throw new Error('Une absence en heures porte sur un seul jour : mettez la même date de début et de fin');
             r.half = []; r.days = Dates.round2(hrs / (st.settings.hoursPerDay || 8));
           }
-          if (!r.dates.length) throw new Error('Aucun jour ouvré sur cette période');
+          if (!r.dates.length) throw new Error('Aucun jour ouvré sur cette période' + (f.type.value === 'FTR' ? '' : ' (week-ends et jours fériés exclus)'));
           const taken = new Set();
           for (const a of st.absences.values()) if (a.empId === emp.id && Projection.isValid(a) && (!abs || a.id !== abs.id)) a.dates.forEach(d => taken.add(d));
           const overlap = r.dates.filter(d => taken.has(d));
@@ -411,19 +416,20 @@
             h('div', { style: 'margin-top:6px' }, seniority != null ? h('span', { class: 'pill-chip' }, seniority + (seniority > 1 ? ' ans' : ' an') + ' d\'ancienneté') : null, emp.locked ? h('span', { class: 'chip lock' }, 'fiche corrigée dans le portail') : null)))),
         h('div', { class: 'actions', style: 'margin-top:0' }, h('button', { onclick: () => go('staff/' + encodeURIComponent(emp.id)) }, 'Fiche salarié'),
           h('button', { onclick: () => { app.editEmp = !app.editEmp; render(); } }, 'Dates d\'entrée / sortie'),
-          h('button', { class: 'primary', onclick: () => { app.absForm = { new: true }; render(); } }, '+ Absence'))),
+          h('button', { class: 'primary', onclick: () => { app.absForm = { new: true }; render(); } }, '+ Mouvement'))),
       app.editEmp ? employeeForm(emp) : null,
       h('div', { class: 'grid' },
         h('div', { class: 'kpi' }, h('b', { class: cur && cur.soldeAjd < 0 ? 'neg' : '' }, cur && cur.started ? fmt(cur.soldeAjd) : '—'), h('span', null, 'jours restants à ce jour')),
         h('div', { class: 'kpi' }, h('b', null, cur && cur.started ? fmt(cur.acquis) : '—'), h('span', null, 'acquis en ' + app.today.getUTCFullYear() + ' (à ce jour)')),
         h('div', { class: 'kpi' }, h('b', null, cur && cur.started ? fmt(cur.prisAjd) : '—'), h('span', null, 'pris en ' + app.today.getUTCFullYear())),
-        h('div', { class: 'kpi' }, h('b', null, cur && cur.started ? fmt(cur.planifie) : '—'), h('span', null, 'planifiés (à venir)'))),
+        h('div', { class: 'kpi' }, h('b', null, cur && cur.started ? fmt(cur.planifie) : '—'), h('span', null, 'planifiés (à venir)')),
+        (rc => rc.due || rc.taken ? h('div', { class: 'kpi' }, h('b', null, signed(rc.balance)), h('span', null, 'récup à prendre (' + fmt(rc.due) + ' dus, ' + fmt(rc.taken) + ' pris)')) : null)(Projection.recupBalance(st, id))),
       yr.warnings.map(w => h('div', { class: 'alert' }, w)),
       af ? absenceForm(emp, af.abs, af.prefill) : null,
       h('div', { class: 'card' }, h('h2', null, 'Historique congés'),
         hist && Object.keys(hist).length ? h('p', { class: 'muted' }, 'Années en grisé : reprises telles quelles de la feuille de calcul brut (non recalculées) ; le reliquat de fin ' + (st.settings.startYear - 1) + ' sert de point de départ au calcul.') : null,
         yearsTable),
-      h('div', { class: 'card' }, h('h2', null, 'Détail des congés et absences'),
+      h('div', { class: 'card' }, h('h2', null, 'Détail des mouvements'),
         abs.length ? table(['Type', 'Période', { t: 'Jours', n: true }, 'Origine', ''], abs.map(a => h('tr', null,
           h('td', null, TYPES[a.type].label, a.status === 'demande' ? h('span', { class: 'chip lock' }, 'demandé') : null),
           h('td', null, Dates.fr(a.start) + (a.end !== a.start ? ' → ' + Dates.fr(a.end) : ''), a.note ? h('div', { class: 'muted' }, a.note) : null),
@@ -598,7 +604,8 @@
   }
 
   // ---------- mouvements (extraction) et contrôle ----------
-  const CAT = { cp: 'Congé pris', abs: 'Absence', acq: 'Acquisition', adj: 'Ajustement / report' };
+  const CAT = { cp: 'Congé pris', abs: 'Absence', rec: 'Récupération', acq: 'Acquisition', adj: 'Ajustement / report' };
+  const CAT_SWITCH = { cp: 'Congés pris', abs: 'Absences', rec: 'Récupérations', acq: 'Acquisitions', adj: 'Ajustements / report' };
   function movementRows(st, f) {
     const out = [];
     const from = f.from || '0000-01-01', to = f.to || '9999-12-31';
@@ -612,7 +619,7 @@
         if (l.kind === 'absence') {
           const a = st.absences.get(l.ref);
           type = a && TYPES[a.type] ? TYPES[a.type].label : 'Absence';
-          cat = a && a.type === 'CP' ? 'cp' : 'abs';
+          cat = a && a.type === 'CP' ? 'cp' : a && (a.type === 'REC' || a.type === 'FTR') ? 'rec' : 'abs';
           if (a) { hours = a.hours || null; source = a.source === 'import' ? 'import' : 'manuel'; }
         }
         if (!f.cats[cat]) continue;
@@ -632,7 +639,7 @@
   function viewMovements() {
     const st = app.store.state();
     const y = app.today.getUTCFullYear();
-    const f = app.mov = app.mov || { emp: '', company: '', from: y + '-01-01', to: todayIso(), cats: { cp: true, abs: true, acq: false, adj: false } };
+    const f = app.mov = app.mov || { emp: '', company: '', from: y + '-01-01', to: todayIso(), cats: { cp: true, abs: true, rec: true, acq: false, adj: false } };
     const emps = Array.from(st.employees.values()).sort(byMat);
     const cos = Array.from(new Set(emps.map(e => e.company).filter(Boolean))).sort();
     const rows = movementRows(st, f);
@@ -651,7 +658,7 @@
           field('Salarié', sel([['', 'Tous']].concat(emps.map(e => [e.id, e.matricule + ' · ' + e.name])), f.emp, v => { f.emp = v; render(); })),
           cos.length ? field('Société', sel([['', 'Toutes']].concat(cos.map(c => [c, c])), f.company, v => { f.company = v; render(); })) : null,
           field('Du', dateIn(f.from, v => { f.from = v; render(); })), field('Au', dateIn(f.to, v => { f.to = v; render(); }))),
-        h('div', { class: 'row check', style: 'margin-top:10px' }, Object.keys(CAT).map(c => bySwitch(CAT[c] + (c === 'cp' ? 's' : c === 'abs' ? 's' : c === 'acq' ? 's' : 's'), f.cats[c], v => { f.cats[c] = v; render(); }))),
+        h('div', { class: 'row check', style: 'margin-top:10px' }, Object.keys(CAT).map(c => bySwitch(CAT_SWITCH[c], f.cats[c], v => { f.cats[c] = v; render(); }))),
         h('p', { class: 'muted', style: 'margin:10px 0 0' }, rows.length + ' ligne(s) · congés pris : ' + fmt(sumDays('cp')) + ' j · absences : ' + fmt(sumDays('abs')) + ' j · une absence sur plusieurs jours est datée de son premier jour')),
       h('div', { class: 'card' }, shown.length ? table(MOV_COLS.map(c => ({ t: c[1], n: ['mat', 'days', 'delta', 'balance'].includes(c[0]) })), shown.map(r => h('tr', null, MOV_COLS.map(([k]) => h('td', { class: ['mat', 'days', 'delta', 'balance'].includes(k) ? 'n' + (k === 'delta' ? (r.delta < 0 ? ' neg' : r.delta > 0 ? ' pos' : ' muted') : '') : '' }, movCell(k, r[k])))))) : h('div', { class: 'muted' }, 'Aucun mouvement pour ces filtres.'),
         rows.length > 500 ? h('p', { class: 'muted', style: 'margin:10px 0 0' }, 'Les 500 plus récents sont affichés ; le téléchargement contient les ' + rows.length + ' lignes.') : null),
