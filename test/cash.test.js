@@ -68,5 +68,14 @@ const { Store, MemoryPersistence } = require('../js/store');
     const p = Cash.parseCashRows([['Date', 'Montant TTC', 'Solde Caisse'], ['01/12/2026', 'dh300,00', 'dh2 700,00'], ['02/12/2026', '-dh100,00', 'dh2 800,00']]);
     assert.deepStrictEqual(p.entries.map(e => e.amount), [-300, 100]);
   });
+  await t('date de début du solde', async () => {
+    const s = await mk();
+    s.append('settings.set', 'settings', { cashStart: '2026-11-03' }, '');
+    const pl = Cash.plan(Cash.parseCashRows(rows), s.state());
+    assert.strictEqual(pl.report.added.length, 2); assert.strictEqual(pl.report.before, 1);
+    s.appendMany(pl.events);
+    const L = Cash.ledger(Array.from(s.state().cash.values()));
+    assert.strictEqual(L[L.length - 1].balance, 9599);
+  });
   console.log(n + ' tests passés');
 })();

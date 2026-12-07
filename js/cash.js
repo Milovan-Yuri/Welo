@@ -85,7 +85,9 @@
   function plan(parsed, st) {
     const events = [], rep = { added: [], removed: [], skipped: 0, opening: null, check: null };
     const seen = new Map(), want = new Set();
-    const ents = parsed.entries;
+    const start = (st.settings && st.settings.cashStart) || '';
+    const ents = parsed.entries.filter(e => !start || e.date >= start);
+    rep.before = parsed.entries.length - ents.length; rep.undated = parsed.ignored || 0;
     const first = ents.find(e => e.sheetBalance != null);
     const fmt = n => String(Dates.round2(n)).replace('.', ',');
     // solde d'ouverture : ce que la feuille avait déjà avant la première ligne
@@ -95,7 +97,7 @@
         const id = 'cash-imp-open';
         want.add(id);
         const cur = st.cash.get(id);
-        if (!st.cashDeleted.has(id) && (!cur || (!cur.locked && cur.amount !== open))) {
+        if (!st.cashDeleted.has(id) && (!cur || (!cur.locked && (cur.amount !== open || cur.date !== first.date)))) {
           events.push({ type: 'cash.set', entityId: id, data: { date: first.date, type: 'Report', who: '', detail: 'Solde repris de la feuille avant le ' + first.date, amount: open, ord: -1, imported: true } });
           rep.opening = open;
         }

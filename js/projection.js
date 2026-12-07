@@ -20,6 +20,7 @@
   const DEFAULT_SETTINGS = {
     startYear: 2023,
     highBalance: 30,
+    cashStart: '',                 // caisse : date à partir de laquelle le solde est calculé (vide = tout)
     payrollDays: 26,               // base de jours payés par mois (jours ouvrables lundi-samedi)
     hoursPerDay: 8,
     contractActive: {},            // valeur de la colonne « Contrat » (normalisée) → true/false (sinon heuristique)

@@ -727,7 +727,7 @@
   }
 
   // ---------- caisse ----------
-  const cashRows = st => Cash.ledger(Array.from(st.cash.values()));
+  const cashRows = st => Cash.ledger(Array.from(st.cash.values()).filter(c => !st.settings.cashStart || c.date >= st.settings.cashStart));
   const money = n => n == null ? '' : (n < 0 ? '−' : '') + Math.abs(n).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' dh';
 
   const CASH_SUPPLIERS = ['Marjane', 'Carrefour', 'Droguerie', 'Mme Fatiha', 'Librairie', 'Plombier', 'Électricien', 'Pâtisserie', 'Electroplanet'];
@@ -778,6 +778,8 @@
     const run = async parsed => { app.cashPlan = Cash.plan(parsed, app.store.state()); app.cashPlan.parsed = parsed; render(); };
     const input = h('input', { type: 'file', accept: '.csv,text/csv' });
     return h('div', { class: 'card' }, h('h2', null, 'Importer le journal de caisse'),
+      h('div', { class: 'row' }, field('Calculer le solde à partir du', (() => { const i = h('input', { type: 'date', value: st.settings.cashStart || '' }); i.addEventListener('change', () => { app.store.append('settings.set', 'settings', { cashStart: i.value }, 'Caisse : début du calcul du solde'); app.cashPlan = null; toast(i.value ? 'Le solde sera calculé à partir du ' + Dates.fr(i.value) + ' : relancez la lecture du journal' : 'Solde calculé sur tout l\'historique'); }); return i; })()),
+        h('div', { class: 'muted', style: 'align-self:end' }, 'Les lignes antérieures sont ignorées ; le solde de départ est repris de la colonne « Solde Caisse » de la feuille. Les lignes sans date ne sont jamais importées.')),
       h('p', { class: 'muted' }, 'Le journal Google Sheets sert à la reprise initiale. Rejouer l\'import n\'ajoute que les nouvelles lignes ; une ligne corrigée ou supprimée ici n\'est jamais rétablie.'),
       h('div', { class: 'actions' },
         h('button', { onclick: guard(async () => { if (!app.auth) await connectGoogle(); if (!s.cashSheetId) throw new Error('Indiquez le classeur de la caisse dans les paramètres'); await run(Cash.parseCashRows(await Sheets.fetchRowsViaApi(app.auth.getToken, s.cashSheetId, s.cashGid))); }) }, 'Lire depuis Google Sheets'),
@@ -787,6 +789,7 @@
           h('details', null, h('summary', null, 'Voir le détail'), plan.report.added.slice(0, 200).map(x => h('div', null, x)), plan.report.removed.map(x => h('div', { class: 'alert' }, 'Retirée : ' + x))),
           h('div', { class: 'actions' }, h('button', { class: 'primary', onclick: guard(async () => { app.store.appendMany(plan.events); app.cashPlan = null; toast('Journal de caisse importé'); }) }, 'Appliquer')) ]
           : h('div', { class: 'alert ok' }, 'Rien à importer : la caisse est à jour.'),
+        h('p', { class: 'muted' }, (plan.report.undated ? plan.report.undated + ' ligne(s) sans date ou sans montant ignorée(s)' : '') + (plan.report.undated && plan.report.before ? ' · ' : '') + (plan.report.before ? plan.report.before + ' ligne(s) antérieure(s) à la date de début ignorée(s)' : '')),
         plan.report.check ? h('p', { class: 'muted' }, 'Solde de la feuille au ' + Dates.fr(plan.report.check.date) + ' : ' + money(plan.report.check.sheetBalance) + ' · solde du portail : ' + money((rows => rows.length ? rows[rows.length - 1].balance : 0)(Cash.ledger(Array.from(st.cash.values()).concat(plan.events.filter(e => e.type === 'cash.set').map(e => Object.assign({ id: e.entityId }, e.data)))))) + ' (après import)') : null) : null);
   }
 
