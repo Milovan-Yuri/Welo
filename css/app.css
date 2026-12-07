@@ -187,3 +187,6 @@ textarea { width: 100%; min-height: 110px; font: inherit; padding: 10px 12px; bo
   #dock .nav-a { width: 42px; height: 42px; } #dock .nav-a::after { display: none; }
   #toasts { bottom: 90px; }
 }
+
+@media (max-width: 760px) { #dock { overflow-x: auto; justify-content: flex-start; gap: 2px; } #dock .nav-a { flex: 0 0 42px; } }
+.pill-chip.neg { color: var(--c-abs); } .pill-chip.pos { color: var(--c-cp); }

@@ -30,7 +30,8 @@
       calendarSheetId: '16sq8gbZCT0_jHjyHIGYPm8FtgG19BBN34pvZGYAJEw8',
       calendarGids: { 2023: '1985389876', 2024: '809009214', 2025: '1132960758', 2026: '1510999297' },
       staffSheetId: '1XiuRLihD-ufR8Tp5hAUVgN9el7skAMypNfw9swiL7q0', staffGid: '1492524921',
-      holidaySheetId: '', holidayGid: '0'
+      holidaySheetId: '', holidayGid: '0',
+      cashSheetId: '16sq8gbZCT0_jHjyHIGYPm8FtgG19BBN34pvZGYAJEw8', cashGid: '1086332336'
     }
   };
 
@@ -58,6 +59,9 @@
       case 'holiday.set': return 'Jour férié ' + Dates.fr(e.entityId) + (d.label ? ' : ' + d.label : '');
       case 'holiday.del': return 'Jour férié supprimé ' + Dates.fr(e.entityId);
       case 'payroll.set': return 'Navette de paie : saisie — ' + empName(String(e.entityId).split('|')[0]);
+      case 'cash.set': return 'Caisse : ' + (d.type || 'mouvement') + ' ' + (d.amount != null ? sg(d.amount) + ' dh' : '') + (d.date ? ' (' + d.date + ')' : '');
+      case 'cash.del': return 'Caisse : ligne supprimée';
+      case 'cashcheck.set': return 'Caisse : contrôle du ' + e.entityId + ' — compté ' + (d.counted != null ? d.counted + ' dh' : '—');
       case 'settings.set': return 'Paramètres modifiés';
       case 'import.run': return 'Import : ' + (d.summary || '');
       default: return e.type;
@@ -67,7 +71,7 @@
   function emptyState() {
     return {
       employees: new Map(), absences: new Map(), adjustments: new Map(), openings: new Map(),
-      deleted: new Set(), payroll: new Map(), holidays: new Map(), holidayKinds: new Map(), holidayOff: new Set(), settings: JSON.parse(JSON.stringify(DEFAULT_SETTINGS)),
+      deleted: new Set(), payroll: new Map(), cash: new Map(), cashDeleted: new Set(), cashChecks: new Map(), holidays: new Map(), holidayKinds: new Map(), holidayOff: new Set(), settings: JSON.parse(JSON.stringify(DEFAULT_SETTINGS)),
       rules: [{ effectiveFrom: '1900-01-01', values: Rules.DEFAULT_RULES, label: 'Règles par défaut', base: true }],
       log: []
     };
@@ -111,6 +115,9 @@
           break;
         }
         case 'opening.set': st.openings.set(e.entityId, Object.assign({}, d)); break;
+        case 'cash.set': st.cash.set(e.entityId, Object.assign({ id: e.entityId }, st.cash.get(e.entityId), d)); st.cashDeleted.delete(e.entityId); break;
+        case 'cash.del': st.cash.delete(e.entityId); if (!(d && d.gone)) st.cashDeleted.add(e.entityId); break;
+        case 'cashcheck.set': if (d.counted == null) st.cashChecks.delete(e.entityId); else st.cashChecks.set(e.entityId, Object.assign({}, d)); break;
         case 'payroll.set': st.payroll.set(e.entityId, Object.assign({}, st.payroll.get(e.entityId), d)); break;
         case 'rule.set': {
           const v = { effectiveFrom: d.effectiveFrom, values: Object.assign({}, Rules.DEFAULT_RULES, d.values), label: d.label || '', reason: d.reason || '', ts: e.ts };

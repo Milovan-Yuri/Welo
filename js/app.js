@@ -69,6 +69,7 @@
     users: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c0-3.6 2.9-6 6.5-6s6.5 2.4 6.5 6"/><circle cx="17.5" cy="9" r="2.5"/><path d="M17 14.2c2.6.2 4.5 2 4.5 4.8"/>',
     calendar: '<rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4M16 3v4"/>',
     swap: '<path d="M7 7h12l-3-3M17 17H5l3 3"/>',
+    cash: '<rect x="2.5" y="7" width="19" height="11" rx="2.5"/><circle cx="12" cy="12.5" r="2.5"/><path d="M6 10v5M18 10v5"/>',
     wallet: '<rect x="3" y="6" width="18" height="13" rx="3"/><path d="M3 10h18M16 14.5h2"/>',
     import: '<path d="M12 16V4M7 9l5-5 5 5"/><path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/>',
     rules: '<path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/>',
@@ -78,7 +79,7 @@
   const icon = n => '<svg viewBox="0 0 24 24" aria-hidden="true">' + ICONS[n] + '</svg>';
 
   // ---------- routage ----------
-  const NAV = [['home', 'Accueil', 'home'], ['staff', 'Salariés', 'id'], ['employees', 'Résumé congés', 'users'], ['movements', 'Mouvements', 'swap'], ['calendar', 'Calendrier', 'calendar'], ['payroll', 'Navette de paie', 'wallet'], ['import', 'Import initial', 'import'], ['rules', 'Règles & fériés', 'rules'], ['journal', 'Journal', 'journal'], ['settings', 'Paramètres', 'settings']];
+  const NAV = [['home', 'Accueil', 'home'], ['staff', 'Salariés', 'id'], ['employees', 'Résumé congés', 'users'], ['movements', 'Mouvements', 'swap'], ['calendar', 'Calendrier', 'calendar'], ['payroll', 'Navette de paie', 'wallet'], ['cash', 'Caisse', 'cash'], ['import', 'Import initial', 'import'], ['rules', 'Règles & fériés', 'rules'], ['journal', 'Journal', 'journal'], ['settings', 'Paramètres', 'settings']];
   function route() {
     const m = (location.hash || '#/home').replace(/^#\//, '').split('/');
     const name = m[0] === 'sync' ? 'settings' : (m[0] || 'home');
@@ -112,7 +113,7 @@
     ss.title = app.vault ? 'Drive connecté' + (app.store.meta.lastSync ? ' · ' + app.store.meta.lastSync.slice(0, 16).replace('T', ' ') : '') : 'Données locales uniquement';
 
     const main = document.getElementById('main');
-    const views = { home: viewHome, staff: viewStaff, employees: viewEmployees, employee: viewEmployee, calendar: viewCalendar, payroll: viewPayroll, movements: viewMovements, import: viewImport, rules: viewRules, journal: viewJournal, settings: viewSettings };
+    const views = { home: viewHome, staff: viewStaff, employees: viewEmployees, employee: viewEmployee, calendar: viewCalendar, payroll: viewPayroll, cash: viewCash, movements: viewMovements, import: viewImport, rules: viewRules, journal: viewJournal, settings: viewSettings };
     let node;
     try { node = (views[r.name] || viewHome)(r.param); }
     catch (e) { console.error(e); node = h('div', { class: 'card' }, h('div', { class: 'alert bad' }, 'Erreur d\'affichage : ' + e.message)); }
@@ -166,6 +167,39 @@
   }
 
   // ---------- accueil (tableau de bord) ----------
+  // Volet « Absences » du tableau de bord : aujourd'hui, ce mois par type, prochaines absences
+  function absencesVolet(st, abs) {
+    const today = todayIso(), m0 = today.slice(0, 7);
+    const names = Array.from(abs.get(today) || []).map(id => st.employees.get(id)).filter(Boolean);
+    const byType = {};
+    for (const a of st.absences.values()) {
+      if (!Projection.isValid(a) || !st.employees.has(a.empId)) continue;
+      const n = a.dates.filter(d => d.slice(0, 7) === m0).length;
+      if (n) byType[a.type] = (byType[a.type] || 0) + (a.days && a.dates.length ? Dates.round2(a.days * n / a.dates.length) : n);
+    }
+    const types = Object.keys(byType).sort((p, q) => byType[q] - byType[p]);
+    return h('div', null,
+      h('div', { class: 'list-row' }, h('div', null, h('b', null, 'Aujourd\'hui'), h('small', null, names.length ? names.map(e => e.name).join(', ') : 'Personne n\'est absent')), h('span', { class: 'pill-chip' }, names.length)),
+      h('p', { class: 'muted', style: 'margin:10px 0 4px' }, 'Ce mois-ci par type (jours)'),
+      types.length ? types.map(k => h('div', { class: 'list-row' }, h('div', null, h('b', null, TYPES[k].label)), h('span', { class: 'pill-chip' }, fmt(byType[k])))) : h('div', { class: 'muted' }, 'Aucune absence ce mois-ci.'),
+      h('div', { class: 'actions' }, h('button', { class: 'small', onclick: () => go('movements') }, 'Détail des mouvements'), h('button', { class: 'small', onclick: () => go('calendar') }, 'Calendrier')));
+  }
+
+  // Volet « Caisse » du tableau de bord
+  function cashVolet(st) {
+    const all = cashRows(st);
+    if (!all.length) return h('div', null, h('div', { class: 'muted' }, 'Aucun mouvement de caisse. Importez le journal ou saisissez un premier mouvement.'), h('div', { class: 'actions' }, h('button', { class: 'primary', onclick: () => go('cash') }, 'Ouvrir la caisse')));
+    const m = Cash.summary(all, todayIso().slice(0, 7) + '-01', todayIso());
+    const lastCheck = Array.from(st.cashChecks.entries()).sort((a, b) => (a[0] < b[0] ? 1 : -1))[0];
+    return h('div', null,
+      h('div', { class: 'list-row' }, h('div', null, h('b', null, 'Solde'), h('small', null, 'après ' + Dates.fr(all[all.length - 1].date))), h('b', null, money(all[all.length - 1].balance))),
+      h('div', { class: 'list-row' }, h('div', null, h('b', null, 'Ce mois'), h('small', null, 'entrées ' + money(m.in) + ' · sorties ' + money(m.out))), h('span', { class: 'pill-chip' }, (m.net > 0 ? '+' : '') + money(m.net))),
+      h('div', { class: 'list-row' }, h('div', null, h('b', null, 'Dernier contrôle'), h('small', null, lastCheck ? Dates.fr(lastCheck[0]) + ' · écart ' + money(lastCheck[1].diff) : 'Aucun contrôle enregistré')), null),
+      h('p', { class: 'muted', style: 'margin:10px 0 4px' }, 'Derniers mouvements'),
+      all.slice(-4).reverse().map(r => h('div', { class: 'list-row' }, h('div', null, h('b', null, r.type + (r.supplier ? ' · ' + r.supplier : '')), h('small', null, Dates.fr(r.date) + (r.detail ? ' · ' + r.detail : ''))), h('span', { class: 'pill-chip ' + (r.amount < 0 ? 'neg' : 'pos') }, money(r.amount)))),
+      h('div', { class: 'actions' }, h('button', { class: 'primary', onclick: () => go('cash') }, 'Ouvrir la caisse')));
+  }
+
   function viewHome() {
     const st = app.store.state();
     const info = employeesInfo();
@@ -234,6 +268,8 @@
         h('div', { class: 'card s4' }, h('h2', null, 'Soldes les plus élevés'),
           top.map(x => h('div', { class: 'bar-row' }, h('div', { class: 'meta' }, h('span', null, x.e.name), h('b', null, fmt(x.cur.soldeAjd) + ' j')),
             h('div', { class: 'progress' + (x.cur.soldeAjd > st.settings.highBalance ? ' warn' : '') }, h('i', { style: 'width:' + Math.max(2, Math.min(100, x.cur.soldeAjd / topMax * 100)) + '%' }))))),
+        h('div', { class: 'card s6' }, h('h2', null, 'Absences'), absencesVolet(st, abs)),
+        h('div', { class: 'card s6' }, h('h2', null, 'Caisse'), cashVolet(st)),
         h('div', { class: 'card s4' }, h('h2', null, 'Notifications'),
           notifs.length ? [notifs.slice(0, 4).map(n => h('div', { class: 'alert' }, n.text)),
             h('div', { class: 'actions' }, h('button', { class: 'small', onclick: () => { app.store.meta.notifications.forEach(n => { n.read = true; }); app.store.saveMeta(); render(); } }, 'Tout marquer comme lu'))]
@@ -688,6 +724,124 @@
       bad.length ? table(['Salarié', 'Année', { t: 'Pris portail', n: true }, { t: 'Pris feuille', n: true }, { t: 'Écart pris', n: true }, { t: 'Solde fin portail', n: true }, { t: 'Reliquat feuille', n: true }, { t: 'Écart solde', n: true }],
         bad.map(l => h('tr', { class: 'click', onclick: () => go('employee/' + encodeURIComponent(l.e.id)) }, h('td', null, l.e.name), h('td', null, l.y), h('td', { class: 'n' }, fmt(l.r.pris)), h('td', { class: 'n' }, l.s.pris != null ? fmt(l.s.pris) : '—'),
           h('td', { class: 'n ' + (l.dPris ? 'neg' : 'muted') }, l.dPris != null ? signed(l.dPris) : '—'), h('td', { class: 'n' }, fmt(l.r.solde)), h('td', { class: 'n' }, l.s.reliq != null ? fmt(l.s.reliq) : '—'), h('td', { class: 'n ' + (l.dSolde ? 'neg' : 'muted') }, l.dSolde != null ? signed(l.dSolde) : '—')))) : null);
+  }
+
+  // ---------- caisse ----------
+  const cashRows = st => Cash.ledger(Array.from(st.cash.values()));
+  const money = n => n == null ? '' : (n < 0 ? '−' : '') + Math.abs(n).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' dh';
+
+  function cashForm(st, ent) {
+    const dir0 = ent ? (ent.amount < 0 ? -1 : 1) : -1;
+    const typeNames = Cash.KINDS.map(k => k[0]);
+    const f = {
+      type: h('input', { value: ent ? ent.type : 'Achat', list: 'cash-types', placeholder: 'Type' }),
+      dir: h('select', null, h('option', { value: '1', selected: dir0 > 0 }, 'Entrée (+)'), h('option', { value: '-1', selected: dir0 < 0 }, 'Sortie (−)')),
+      date: h('input', { type: 'date', value: ent ? ent.date : todayIso() }),
+      who: h('input', { value: ent ? ent.who || '' : '', placeholder: 'Qui' }),
+      invoice: h('input', { value: ent ? ent.invoice || '' : '', placeholder: 'N° de facture' }),
+      supplier: h('input', { value: ent ? ent.supplier || '' : '', placeholder: 'Fournisseur' }),
+      detail: h('input', { value: ent ? ent.detail || '' : '', placeholder: 'Détail' }),
+      ttc: h('input', { type: 'number', step: '0.01', min: '0', value: ent ? Math.abs(ent.amount) : '' }),
+      ht: h('input', { type: 'number', step: '0.01', value: ent && ent.ht != null ? Math.abs(ent.ht) : '' }),
+      tva: h('input', { type: 'number', step: '0.01', value: ent && ent.tva != null ? Math.abs(ent.tva) : '' }),
+      remis: h('input', { value: ent ? ent.remis || '' : '', placeholder: 'Remis ?' })
+    };
+    f.type.addEventListener('input', () => { const k = Cash.KINDS.find(x => norm0(x[0]) === norm0(f.type.value)); if (k) f.dir.value = String(k[1]); });
+    const norm0 = x => String(x).trim().toLowerCase();
+    return h('div', { class: 'card' }, h('h2', null, ent ? 'Modifier le mouvement de caisse' : 'Nouveau mouvement de caisse'),
+      h('datalist', { id: 'cash-types' }, typeNames.map(t => h('option', { value: t }))),
+      h('div', { class: 'row' }, field('Type', f.type), field('Sens', f.dir), field('Date', f.date), field('Qui', f.who)),
+      h('div', { class: 'row' }, field('N° de facture', f.invoice), field('Fournisseur', f.supplier), field('Détail', f.detail)),
+      h('div', { class: 'row' }, field('Montant TTC (dh)', f.ttc), field('Montant HT', f.ht), field('TVA', f.tva), field('Remis ?', f.remis)),
+      h('div', { class: 'actions' },
+        h('button', { class: 'primary', onclick: guard(async () => {
+          const v = parseFloat(f.ttc.value);
+          if (!f.date.value) throw new Error('Indiquez la date');
+          if (!(v > 0)) throw new Error('Indiquez un montant TTC supérieur à 0');
+          const sign = parseInt(f.dir.value, 10), num = x => x.value === '' ? null : Dates.round2(Math.abs(parseFloat(x.value)) * sign);
+          const id = ent ? ent.id : app.store.newId('cash');
+          app.store.append('cash.set', id, { date: f.date.value, type: f.type.value.trim() || (sign > 0 ? 'Autre entrée' : 'Autre sortie'), who: f.who.value.trim(), invoice: f.invoice.value.trim(), supplier: f.supplier.value.trim(), detail: f.detail.value.trim(), amount: Dates.round2(v * sign), ht: num(f.ht), tva: num(f.tva), remis: f.remis.value.trim(), ord: ent ? ent.ord : 1e6 + Date.now() % 1e9, locked: true }, '');
+          app.cashForm = null; toast('Mouvement enregistré');
+        }) }, 'Enregistrer'),
+        h('button', { onclick: () => { app.cashForm = null; render(); } }, 'Annuler')));
+  }
+
+  function cashImportCard(st) {
+    const s = st.settings.sources;
+    const plan = app.cashPlan;
+    const run = async parsed => { app.cashPlan = Cash.plan(parsed, app.store.state()); app.cashPlan.parsed = parsed; render(); };
+    const input = h('input', { type: 'file', accept: '.csv,text/csv' });
+    return h('div', { class: 'card' }, h('h2', null, 'Importer le journal de caisse'),
+      h('p', { class: 'muted' }, 'Le journal Google Sheets sert à la reprise initiale. Rejouer l\'import n\'ajoute que les nouvelles lignes ; une ligne corrigée ou supprimée ici n\'est jamais rétablie.'),
+      h('div', { class: 'actions' },
+        h('button', { onclick: guard(async () => { if (!app.auth) await connectGoogle(); if (!s.cashSheetId) throw new Error('Indiquez le classeur de la caisse dans les paramètres'); await run(Cash.parseCashRows(await Sheets.fetchRowsViaApi(app.auth.getToken, s.cashSheetId, s.cashGid))); }) }, 'Lire depuis Google Sheets'),
+        input, h('button', { onclick: guard(async () => { if (!input.files.length) throw new Error('Choisissez un fichier CSV'); await run(Cash.parseCashRows(Csv.parse(await readFile(input.files[0])))); }) }, 'Analyser le CSV')),
+      plan ? h('div', { style: 'margin-top:12px' },
+        plan.changes ? [h('div', { class: 'alert ok' }, plan.report.added.length + ' ligne(s) à ajouter' + (plan.report.opening ? ' · solde repris : ' + money(plan.report.opening) : '') + (plan.report.removed.length ? ' · ' + plan.report.removed.length + ' retirée(s) de la feuille' : '')),
+          h('details', null, h('summary', null, 'Voir le détail'), plan.report.added.slice(0, 200).map(x => h('div', null, x)), plan.report.removed.map(x => h('div', { class: 'alert' }, 'Retirée : ' + x))),
+          h('div', { class: 'actions' }, h('button', { class: 'primary', onclick: guard(async () => { app.store.appendMany(plan.events); app.cashPlan = null; toast('Journal de caisse importé'); }) }, 'Appliquer')) ]
+          : h('div', { class: 'alert ok' }, 'Rien à importer : la caisse est à jour.'),
+        plan.report.check ? h('p', { class: 'muted' }, 'Solde de la feuille au ' + Dates.fr(plan.report.check.date) + ' : ' + money(plan.report.check.sheetBalance) + ' · solde du portail : ' + money((rows => rows.length ? rows[rows.length - 1].balance : 0)(Cash.ledger(Array.from(st.cash.values()).concat(plan.events.filter(e => e.type === 'cash.set').map(e => Object.assign({ id: e.entityId }, e.data)))))) + ' (après import)') : null) : null);
+  }
+
+  function cashCheckCard(st, rows) {
+    const f = { date: h('input', { type: 'date', value: todayIso() }), counted: h('input', { type: 'number', step: '0.01', placeholder: 'Espèces comptées (dh)' }), note: h('input', { placeholder: 'Remarque (facultatif)' }) };
+    const checks = Array.from(st.cashChecks.entries()).sort((a, b) => (a[0] < b[0] ? 1 : -1)).slice(0, 8);
+    const theo = () => Cash.balanceAt(rows, f.date.value);
+    const hint = h('span', { class: 'muted' }, '');
+    const upd = () => { const c = parseFloat(f.counted.value); hint.textContent = 'Solde théorique : ' + money(theo()) + (isNaN(c) ? '' : ' · écart : ' + money(Dates.round2(c - theo()))); };
+    f.date.addEventListener('input', upd); f.counted.addEventListener('input', upd); upd();
+    return h('div', { class: 'card' }, h('h2', null, 'Contrôle de caisse'),
+      h('div', { class: 'row' }, field('Date', f.date), field('Comptage', f.counted), field('Remarque', f.note)), hint,
+      h('div', { class: 'actions' }, h('button', { class: 'primary', onclick: guard(async () => {
+        const c = parseFloat(f.counted.value); if (isNaN(c)) throw new Error('Indiquez le montant compté');
+        app.store.append('cashcheck.set', f.date.value, { counted: c, theoretical: theo(), diff: Dates.round2(c - theo()), note: f.note.value.trim() }, ''); toast('Contrôle enregistré');
+      }) }, 'Enregistrer le contrôle')),
+      checks.length ? table(['Date', { t: 'Théorique', n: true }, { t: 'Compté', n: true }, { t: 'Écart', n: true }, 'Remarque'], checks.map(([d, c]) => h('tr', null, h('td', null, Dates.fr(d)), h('td', { class: 'n' }, money(c.theoretical)), h('td', { class: 'n' }, money(c.counted)), h('td', { class: 'n ' + (Math.abs(c.diff || 0) > 0.004 ? 'neg' : 'pos') }, money(c.diff)), h('td', null, c.note || '')))) : null);
+  }
+
+  const CASH_COLS = [['date', 'Date'], ['type', 'Type'], ['who', 'Qui'], ['invoice', 'N° facture'], ['supplier', 'Fournisseur'], ['detail', 'Détail'], ['in', 'Entrée'], ['out', 'Sortie'], ['ht', 'HT'], ['tva', 'TVA'], ['remis', 'Remis'], ['balance', 'Solde']];
+  const cashCell = (k, r) => k === 'date' ? Dates.fr(r.date) : k === 'in' ? (r.amount > 0 ? String(r.amount).replace('.', ',') : '') : k === 'out' ? (r.amount < 0 ? String(-r.amount).replace('.', ',') : '') : k === 'balance' ? String(r.balance).replace('.', ',') : k === 'ht' || k === 'tva' ? (r[k] == null ? '' : String(Math.abs(r[k])).replace('.', ',')) : (r[k] || '');
+
+  function viewCash() {
+    const st = app.store.state();
+    const all = cashRows(st);
+    const f = app.cashF = app.cashF || { from: '', to: '', q: '', dir: '' };
+    const q = f.q.trim().toLowerCase();
+    const rows = all.filter(r => (!f.from || r.date >= f.from) && (!f.to || r.date <= f.to) && (!f.dir || (f.dir === 'in') === (r.amount > 0)) && (!q || [r.type, r.who, r.invoice, r.supplier, r.detail].join(' ').toLowerCase().includes(q)));
+    const bal = all.length ? all[all.length - 1].balance : 0;
+    const mStart = todayIso().slice(0, 7) + '-01';
+    const mSum = Cash.summary(all, mStart, todayIso()), fSum = Cash.summary(rows);
+    const lastCheck = Array.from(st.cashChecks.entries()).sort((a, b) => (a[0] < b[0] ? 1 : -1))[0];
+    const csv = '﻿' + [CASH_COLS.map(c => c[1])].concat(rows.map(r => CASH_COLS.map(([k]) => cashCell(k, r)))).map(r => r.map(v => /[;"\n]/.test(v) ? '"' + String(v).replace(/"/g, '""') + '"' : v).join(';')).join('\r\n');
+    const dateIn = (val, on) => { const i = h('input', { type: 'date', value: val }); i.addEventListener('change', () => on(i.value)); return i; };
+    const shown = rows.slice(-300).reverse();
+    const edit = app.cashForm && app.cashForm.id ? st.cash.get(app.cashForm.id) : null;
+    const search = h('input', { type: 'search', value: f.q, placeholder: 'Fournisseur, facture, détail…' });
+    search.addEventListener('change', () => { f.q = search.value; render(); });
+    return h('div', null,
+      h('div', { class: 'top' }, h('div', null, h('h1', null, 'Caisse'), h('p', { class: 'sub' }, 'Entrées et sorties d\'espèces, solde cumulé et contrôle de caisse')),
+        h('div', { class: 'actions', style: 'margin-top:0' },
+          h('button', { onclick: () => { download('caisse-' + todayIso() + '.csv', csv, 'text/csv;charset=utf-8'); toast('Fichier téléchargé'); } }, 'Télécharger (CSV Excel)'),
+          h('button', { class: 'primary', onclick: () => { app.cashForm = { new: true }; render(); } }, '+ Mouvement de caisse'))),
+      h('div', { class: 'dash' },
+        h('div', { class: 'tile s3' }, h('div', null, h('div', { class: 'lbl' }, 'Solde de caisse'), h('div', { class: 'val' }, money(bal)))),
+        h('div', { class: 'tile s3' }, h('div', null, h('div', { class: 'lbl' }, 'Entrées du mois'), h('div', { class: 'val pos' }, money(mSum.in)))),
+        h('div', { class: 'tile s3' }, h('div', null, h('div', { class: 'lbl' }, 'Sorties du mois'), h('div', { class: 'val neg' }, money(mSum.out)))),
+        h('div', { class: 'tile s3' }, h('div', null, h('div', { class: 'lbl' }, 'Dernier contrôle'), h('div', { class: 'val' }, lastCheck ? Dates.fr(lastCheck[0]) : '—'), lastCheck ? h('small', { class: Math.abs(lastCheck[1].diff || 0) > 0.004 ? 'neg' : 'pos' }, 'écart ' + money(lastCheck[1].diff)) : null))),
+      app.cashForm ? cashForm(st, edit) : null,
+      h('div', { class: 'card' },
+        h('div', { class: 'row' }, field('Du', dateIn(f.from, v => { f.from = v; render(); })), field('Au', dateIn(f.to, v => { f.to = v; render(); })),
+          field('Sens', (() => { const s = h('select', null, [['', 'Tous'], ['in', 'Entrées'], ['out', 'Sorties']].map(([v, l]) => h('option', { value: v, selected: f.dir === v }, l))); s.addEventListener('change', () => { f.dir = s.value; render(); }); return s; })()),
+          field('Recherche', search)),
+        h('p', { class: 'muted', style: 'margin:10px 0 0' }, rows.length + ' ligne(s) · entrées ' + money(fSum.in) + ' · sorties ' + money(fSum.out))),
+      h('div', { class: 'card' }, shown.length ? table(CASH_COLS.map(c => ({ t: c[1], n: ['in', 'out', 'ht', 'tva', 'balance'].includes(c[0]) })).concat(['']), shown.map(r => h('tr', null,
+        CASH_COLS.map(([k]) => h('td', { class: ['in', 'out', 'ht', 'tva', 'balance'].includes(k) ? 'n' + (k === 'in' ? ' pos' : k === 'out' ? ' neg' : '') : '' }, cashCell(k, r))),
+        h('td', null, h('button', { class: 'small', onclick: () => { app.cashForm = { id: r.id }; render(); window.scrollTo(0, 0); } }, 'Modifier'), ' ',
+          h('button', { class: 'small danger', onclick: guard(async () => { if (!confirm('Supprimer cette ligne de caisse ?')) return; app.store.append('cash.del', r.id, {}, ''); toast('Ligne supprimée'); }) }, 'Supprimer'))))) : h('div', { class: 'muted' }, all.length ? 'Aucun mouvement pour ces filtres.' : 'Aucun mouvement : importez le journal de caisse ci-dessous ou ajoutez un mouvement.'),
+        rows.length > 300 ? h('p', { class: 'muted', style: 'margin:10px 0 0' }, 'Les 300 plus récents sont affichés ; le téléchargement contient les ' + rows.length + ' lignes.') : null),
+      cashCheckCard(st, all),
+      cashImportCard(st));
   }
 
   // ---------- navette de paie ----------

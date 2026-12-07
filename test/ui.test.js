@@ -350,6 +350,34 @@ const ok = m => { n++; console.log('ok  -', m); };
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
   console.log('    (défilement horizontal en mobile :', overflow, ')');
 
+  // --- Caisse : saisie d'un mouvement, solde, contrôle, volets du tableau de bord
+  await page.evaluate(() => { location.hash = '#/cash'; });
+  await page.waitForSelector('h1:has-text("Caisse")');
+  await page.click('button:has-text("+ Mouvement de caisse")');
+  await page.waitForSelector('h2:has-text("Nouveau mouvement de caisse")');
+  const cf = '.card:has(h2:has-text("Nouveau mouvement de caisse"))';
+  await page.fill(cf + ' input[placeholder="Type"]', 'Dépôt');
+  await page.fill(cf + ' input[type=number] >> nth=0', '1500');
+  await page.fill(cf + ' input[placeholder="Détail"]', 'Alimentation test');
+  await page.click(cf + ' >> button:has-text("Enregistrer")');
+  await page.waitForSelector('td:has-text("Alimentation test")');
+  await page.click('button:has-text("+ Mouvement de caisse")');
+  await page.fill(cf + ' input[placeholder="Type"]', 'Achat');
+  await page.fill(cf + ' input[type=number] >> nth=0', '200,5'.replace(',', '.'));
+  await page.fill(cf + ' input[placeholder="Fournisseur"]', 'Papeterie');
+  await page.click(cf + ' >> button:has-text("Enregistrer")');
+  await page.waitForSelector('td:has-text("Papeterie")');
+  const cashTxt = await page.textContent('#main');
+  assert.ok(/1\s?299,50/.test(cashTxt.replace(/[  ]/g, ' ')), 'solde de caisse attendu 1 299,50 : ' + cashTxt.slice(0, 300));
+  await page.fill('.card:has(h2:has-text("Contrôle de caisse")) input[placeholder="Espèces comptées (dh)"]', '1299.5');
+  await page.click('button:has-text("Enregistrer le contrôle")');
+  await page.waitForSelector('.card:has(h2:has-text("Contrôle de caisse")) table');
+  await page.evaluate(() => { location.hash = '#/home'; });
+  await page.waitForSelector('.card:has(h2:has-text("Caisse")) .list-row');
+  const home = (await page.textContent('#main')).replace(/[  ]/g, ' ');
+  assert.ok(home.includes('Absences') && /1\s?299,50/.test(home) && home.includes('Papeterie'), 'volets accueil');
+  ok('caisse : saisie, solde cumulé, contrôle ; volets Absences et Caisse sur l\'accueil');
+
   assert.deepStrictEqual(errors, [], 'erreurs console : ' + errors.join(' | '));
   ok('aucune erreur console / JavaScript');
   await browser.close();
