@@ -61,5 +61,12 @@ const { Store, MemoryPersistence } = require('../js/store');
     assert.strictEqual(Cash.withSign('Achat', 12), -12); assert.strictEqual(Cash.withSign('Retrait', -5), -5);
     assert.strictEqual(Cash.withSign('Dépôt', -7), 7); assert.strictEqual(Cash.withSign('Divers', -7), -7);
   });
+  await t('colonne TTC inversée dans la feuille : type vide', () => {
+    assert.deepStrictEqual(Cash.fromSheet('', 300), { type: 'Achat', amount: -300 });
+    assert.deepStrictEqual(Cash.fromSheet('', -278.3), { type: 'Dépôt', amount: 278.3 });
+    assert.deepStrictEqual(Cash.fromSheet('Retrait', 50), { type: 'Retrait', amount: -50 });
+    const p = Cash.parseCashRows([['Date', 'Montant TTC', 'Solde Caisse'], ['01/12/2026', 'dh300,00', 'dh2 700,00'], ['02/12/2026', '-dh100,00', 'dh2 800,00']]);
+    assert.deepStrictEqual(p.entries.map(e => e.amount), [-300, 100]);
+  });
   console.log(n + ' tests passés');
 })();

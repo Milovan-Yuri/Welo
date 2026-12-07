@@ -16,6 +16,13 @@
     if (/^(achat|retrait|sortie|autre sortie|depense)/.test(t)) return -1;
     return null;
   }
+  // Dans la feuille, la colonne Montant TTC est inversée : négatif = dépôt, positif = achat / retrait.
+  // Type connu : le type décide du sens. Type vide : le signe de la feuille décide (positif → Achat, négatif → Dépôt).
+  function fromSheet(type, raw) {
+    const sg = signFor(type);
+    if (sg) return { type, amount: Dates.round2(sg * Math.abs(raw)) };
+    return raw > 0 ? { type: type || 'Achat', amount: Dates.round2(-raw) } : { type: type || 'Dépôt', amount: Dates.round2(-raw) };
+  }
   const withSign = (type, amount) => { const sg = signFor(type); return sg ? Dates.round2(sg * Math.abs(amount)) : amount; };
 
   const norm = s => String(s == null ? '' : s).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
@@ -63,8 +70,9 @@
       const g = k => (k in map ? String(r[map[k]] == null ? '' : r[map[k]]).trim() : '');
       const date = parseDate(g('date')), amount = parseMoney(g('ttc'));
       if (!date || amount == null) { if (r.some(c => String(c || '').trim())) ignored++; continue; }
+      const conv = fromSheet(g('type'), amount);
       entries.push({
-        row: i, date, type: g('type'), who: g('who'), invoice: g('invoice'), supplier: g('supplier'), detail: g('detail'), amount: withSign(g('type'), amount),
+        row: i, date, type: conv.type, rawType: g('type'), raw: amount, who: g('who'), invoice: g('invoice'), supplier: g('supplier'), detail: g('detail'), amount: conv.amount,
         ht: parseMoney(g('ht')), tva: parseMoney(g('tva')), remis: g('remis'), sheetBalance: parseMoney(g('balance'))
       });
     }
@@ -77,7 +85,7 @@
   function plan(parsed, st) {
     const events = [], rep = { added: [], removed: [], skipped: 0, opening: null, check: null };
     const seen = new Map(), want = new Set();
-    const ents = parsed.entries.map(e => Object.assign({}, e, { amount: withSign(e.type, e.amount) }));
+    const ents = parsed.entries;
     const first = ents.find(e => e.sheetBalance != null);
     const fmt = n => String(Dates.round2(n)).replace('.', ',');
     // solde d'ouverture : ce que la feuille avait déjà avant la première ligne
@@ -94,14 +102,14 @@
       }
     }
     ents.forEach((e, idx) => {
-      const base = hash([e.date, e.type, e.invoice, e.supplier, e.detail, e.amount].join('|'));
+      const base = hash([e.date, e.rawType, e.invoice, e.supplier, e.detail, e.raw].join('|'));
       const n = (seen.get(base) || 0) + 1; seen.set(base, n);
       const id = 'cash-imp-' + base + '-' + n;
       want.add(id);
       if (st.cashDeleted.has(id)) { rep.skipped++; return; }
       const cur = st.cash.get(id);
-      if (cur) { if (!cur.locked && cur.amount !== e.amount) events.push({ type: 'cash.set', entityId: id, data: { amount: e.amount } }); return; }
-      events.push({ type: 'cash.set', entityId: id, data: { date: e.date, type: e.type || (e.amount < 0 ? 'Autre sortie' : 'Autre entrée'), who: e.who, invoice: e.invoice, supplier: e.supplier, detail: e.detail, amount: e.amount, ht: e.ht, tva: e.tva, remis: e.remis, ord: idx, imported: true } });
+      if (cur) { if (!cur.locked && (cur.amount !== e.amount || cur.type !== e.type)) events.push({ type: 'cash.set', entityId: id, data: { amount: e.amount, type: e.type } }); return; }
+      events.push({ type: 'cash.set', entityId: id, data: { date: e.date, type: e.type, who: e.who, invoice: e.invoice, supplier: e.supplier, detail: e.detail, amount: e.amount, ht: e.ht, tva: e.tva, remis: e.remis, ord: idx, imported: true } });
       rep.added.push(e.date + ' · ' + (e.type || '—') + ' · ' + fmt(e.amount) + ' dh' + (e.supplier ? ' · ' + e.supplier : ''));
     });
     for (const c of st.cash.values()) {
@@ -133,5 +141,5 @@
     return b;
   }
 
-  return { signFor, withSign, KINDS, parseMoney, parseDate, parseCashRows, plan, ledger, summary, balanceAt };
+  return { fromSheet, signFor, withSign, KINDS, parseMoney, parseDate, parseCashRows, plan, ledger, summary, balanceAt };
 });
