@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">Prières Maroc</string>
+    <string name="widget_name">Heures de prière</string>
+    <string name="widget_description">Les 6 horaires du jour et la prochaine prière</string>
+</resources>

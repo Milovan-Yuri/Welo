@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Croissant et étoile à cinq branches (centrés dans la zone sûre 66dp). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M50,32 A22,22 0 1,0 50,76 A26,26 0 0,1 50,32 Z" />
+    <path
+        android:fillColor="#F2C14E"
+        android:pathData="M68,44 L70.35,50.76 L77.51,50.91 L71.8,55.24 L73.88,62.09 L68,58 L62.12,62.09 L64.2,55.24 L58.49,50.91 L65.65,50.76 Z" />
+</vector>

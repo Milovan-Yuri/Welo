@@ -1,0 +1,27 @@
+name: APK Prières Maroc
+
+on:
+  push:
+    paths: ["android-prieres/**", ".github/workflows/android-prieres.yml"]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: android-prieres
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: "platforms;android-37.2 build-tools;37.0.0"
+      - run: ./gradlew testDebugUnitTest assembleRelease
+      - uses: actions/upload-artifact@v4
+        with:
+          name: prieres-maroc-apk
+          path: android-prieres/app/build/outputs/apk/release/app-release.apk
