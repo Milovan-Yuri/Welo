@@ -1,6 +1,6 @@
 # Prières Maroc
 
-Application Android (Kotlin, Jetpack Compose, Material 3 Expressive) qui calcule et affiche
+Application Android (Kotlin, Jetpack Compose, Material 3) qui calcule et affiche
 les heures de prière selon les règles du ministère marocain des Habous, avec un widget d'écran d'accueil.
 Pas de rappel ni d'alarme.
 
@@ -35,6 +35,10 @@ cd android-prieres
 ./gradlew assembleRelease     # app/build/outputs/apk/release/app-release.apk
 ./gradlew testDebugUnitTest   # tests du calcul
 ```
-Prérequis : JDK 17+, SDK Android avec la plateforme 37.2. L'APK release est signé avec la clé
+Prérequis : JDK 17+, SDK Android avec la plateforme 36 (Android 16). L'APK release est signé avec la clé
 de debug pour une installation directe ; utilisez votre propre clé pour une publication sur le Play Store.
 Le workflow GitHub `APK Prières Maroc` compile aussi l'APK et le publie en artefact.
+
+## En cas de plantage
+L'application enregistre toute erreur et l'affiche au lancement suivant, avec des boutons
+« Copier » et « Partager » pour transmettre le rapport.

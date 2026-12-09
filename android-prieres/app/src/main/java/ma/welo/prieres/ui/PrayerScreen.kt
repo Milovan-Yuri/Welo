@@ -39,14 +39,12 @@ import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.WbSunny
 import androidx.compose.material.icons.rounded.WbTwilight
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LargeFlexibleTopAppBar
-import androidx.compose.material3.LinearWavyProgressIndicator
+import androidx.compose.material3.LargeTopAppBar
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
@@ -106,7 +104,7 @@ private val Prayer.icon: ImageVector
         Prayer.ISHA -> Icons.Rounded.Bedtime
     }
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PrayerScreen() {
     val context = LocalContext.current
@@ -160,9 +158,8 @@ fun PrayerScreen() {
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
         snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
-            LargeFlexibleTopAppBar(
+            LargeTopAppBar(
                 title = { Text("Heures de prière") },
-                subtitle = { Text("مواقيت الصلاة") },
                 actions = {
                     IconButton(onClick = { showSettings = true }) {
                         Icon(Icons.Rounded.Tune, contentDescription = "Réglages")
@@ -260,7 +257,6 @@ fun PrayerScreen() {
     }
 }
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun NextPrayerCard(prayer: Prayer, time: ZonedDateTime, remaining: Duration, progress: Float) {
     Surface(
@@ -287,11 +283,11 @@ private fun NextPrayerCard(prayer: Prayer, time: ZonedDateTime, remaining: Durat
             )
             Text("dans ${remaining.toCountdown()}", style = MaterialTheme.typography.titleMedium)
             Spacer(Modifier.height(16.dp))
-            LinearWavyProgressIndicator(
-                progress = { progress },
-                modifier = Modifier.fillMaxWidth(),
+            WavyProgress(
+                progress = progress,
                 color = MaterialTheme.colorScheme.primary,
                 trackColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.2f),
+                modifier = Modifier.fillMaxWidth().height(12.dp),
             )
         }
     }

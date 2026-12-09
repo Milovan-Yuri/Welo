@@ -29,11 +29,11 @@ data class Settings(
         return list[idx] to list[idx - 1].second
     }
 
-    fun hijri(date: LocalDate): String {
+    fun hijri(date: LocalDate): String = runCatching {
         val h = HijrahDate.from(date.plusDays(hijriOffset.toLong()))
         val month = HIJRI_MONTHS[h.get(ChronoField.MONTH_OF_YEAR) - 1]
-        return "${h.get(ChronoField.DAY_OF_MONTH)} $month ${h.get(ChronoField.YEAR)}"
-    }
+        "${h.get(ChronoField.DAY_OF_MONTH)} $month ${h.get(ChronoField.YEAR)}"
+    }.getOrDefault("")
 
     companion object {
         val HIJRI_MONTHS = listOf(

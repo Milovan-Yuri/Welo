@@ -9,8 +9,12 @@ import ma.welo.prieres.ui.PrieresTheme
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
-        enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        if (!CrashReport.showIfAny(this) { showApp() }) showApp()
+    }
+
+    private fun showApp() {
+        enableEdgeToEdge()
         setContent {
             PrieresTheme { PrayerScreen() }
         }
