@@ -232,7 +232,7 @@ fun PrayerScreen() {
                 Text(
                     "Méthode du ministère des Habous : Fajr ${PrayerCalculator.FAJR_ANGLE.toInt()}°, " +
                         "Icha ${PrayerCalculator.ISHA_ANGLE.toInt()}°, Asr malékite, " +
-                        "précaution de 5 min pour Dhuhr et Maghrib.",
+                        "précaution de 5 min pour Dhuhr et Maghrib.\nVersion ${ma.welo.prieres.BuildConfigInfo.version(context)}",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(top = 16.dp, start = 8.dp, end = 8.dp),

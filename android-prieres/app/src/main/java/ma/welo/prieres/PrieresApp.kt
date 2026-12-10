@@ -7,8 +7,10 @@ import java.io.File
 
 /** Enregistre tout plantage pour l'afficher au lancement suivant (diagnostic sans câble USB). */
 class PrieresApp : Application() {
-    override fun onCreate() {
-        super.onCreate()
+    // attachBaseContext s'exécute avant l'initialisation des ContentProvider (androidx.startup) :
+    // un plantage à ce stade est donc lui aussi enregistré.
+    override fun attachBaseContext(base: Context) {
+        super.attachBaseContext(base)
         val previous = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, error ->
             runCatching {

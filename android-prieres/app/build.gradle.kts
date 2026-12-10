@@ -12,15 +12,15 @@ android {
         applicationId = "ma.welo.prieres"
         minSdk = 26
         targetSdk = 36
-        versionCode = 2
-        versionName = "1.1"
+        versionCode = 3
+        versionName = "1.2"
     }
 
     buildTypes {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
-            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             // Signé avec la clé de debug pour pouvoir installer l'APK directement.
             signingConfig = signingConfigs.getByName("debug")
         }
